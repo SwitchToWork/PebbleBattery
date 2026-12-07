@@ -31,8 +31,19 @@ jobs:
           exec >> build.log 2>&1
           set -x
 
-          echo "== java =="
-          java -version || true
+          echo "== java 17 =="
+          # The runner's default JDK is newer than this Gradle version can parse,
+          # so pick a JDK 17 if one is installed, else fetch one.
+          JDK17="$(ls -d /usr/lib/jvm/temurin-17* /usr/lib/jvm/java-17* /usr/lib/jvm/msopenjdk-17* 2>/dev/null | head -1)"
+          if [ -z "$JDK17" ]; then
+            curl -sSL -o /tmp/jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
+            mkdir -p "$HOME/jdk17"
+            tar -xzf /tmp/jdk17.tar.gz -C "$HOME/jdk17" --strip-components=1
+            JDK17="$HOME/jdk17"
+          fi
+          export JAVA_HOME="$JDK17"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
           echo "JAVA_HOME=$JAVA_HOME"
           echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
