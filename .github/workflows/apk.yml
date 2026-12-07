@@ -4,8 +4,9 @@
 # Runs on a tag like apk-1 (git tag apk-1 && git push origin apk-1) or by hand
 # from the Actions tab (workflow_dispatch).
 #
-# The build runs as one shell script on purpose: every command, including the
-# toolchain setup, writes into build.log, so a failed run leaves a readable log.
+# The build is one bash script whose output goes through tee, so every command,
+# including the toolchain setup, lands in build.log and a failed run leaves a
+# complete, readable log (published to the ci-logs branch).
 name: APK
 
 on:
@@ -25,33 +26,35 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build the debug APK
+        shell: bash
         run: |
-          set -o pipefail
-          : > build.log
-          exec >> build.log 2>&1
+          exec > >(tee build.log) 2>&1
           set -x
+          status=0
+          run() { echo; echo "### $*"; "$@"; status=$?; echo "### exit=$status ($*)"; return 0; }
+
+          echo "== jdks present =="
+          ls -d /usr/lib/jvm/* || true
+          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
 
           echo "== java 17 =="
-          # The runner's default JDK is newer than this Gradle version can parse,
-          # so pick a JDK 17 if one is installed, else fetch one.
           JDK17="$(ls -d /usr/lib/jvm/temurin-17* /usr/lib/jvm/java-17* /usr/lib/jvm/msopenjdk-17* 2>/dev/null | head -1)"
           if [ -z "$JDK17" ]; then
-            curl -sSL -o /tmp/jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
+            run curl -sSL -o /tmp/jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
             mkdir -p "$HOME/jdk17"
-            tar -xzf /tmp/jdk17.tar.gz -C "$HOME/jdk17" --strip-components=1
+            run tar -xzf /tmp/jdk17.tar.gz -C "$HOME/jdk17" --strip-components=1
             JDK17="$HOME/jdk17"
           fi
           export JAVA_HOME="$JDK17"
           export PATH="$JAVA_HOME/bin:$PATH"
-          java -version
+          run java -version
           echo "JAVA_HOME=$JAVA_HOME"
-          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
           echo "== gradle =="
-          curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
-          unzip -q -o /tmp/gradle.zip -d "$HOME/tools"
+          run curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          run unzip -q -o /tmp/gradle.zip -d "$HOME/tools"
           export PATH="$HOME/tools/gradle-${GRADLE_VERSION}/bin:$PATH"
-          gradle --version
+          run gradle --version
 
           echo "== android sdk =="
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -59,12 +62,16 @@ jobs:
           ls "$SDK/platforms" "$SDK/build-tools" || true
           if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
             yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" || true
+            run "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
           echo "sdk.dir=$SDK" > local.properties
 
           echo "== build =="
-          gradle :app:assembleDebug --no-daemon --console=plain --stacktrace
+          run gradle :app:assembleDebug --no-daemon --console=plain --stacktrace
+
+          echo "== result =="
+          ls -l app/build/outputs/apk/debug/ || true
+          exit $status
 
       - name: Upload the APK as an artifact
         if: always()
