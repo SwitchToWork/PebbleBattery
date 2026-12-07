@@ -1,8 +1,7 @@
-<<<<<<< HEAD
-# PebbleBattery
-This battery monitor app offers a clean, ad-free, and exceptionally fluid user experience, delivering highly accurate data alongside a comprehensive suite of features.
-=======
 # Pebble Battery
+
+This battery monitor app offers a clean, ad-free, and exceptionally fluid user experience, delivering highly accurate data alongside a comprehensive suite of features.
+
 
 A native Android app (Kotlin, Jetpack Compose) with the Battery Guru feature set, built in the Pebble design language from `pebble-downloads-source.zip`.
 "Pebble Battery" is a placeholder name. The package is `com.pebble.battery`, and the app name is one string in `app/src/main/res/values/strings.xml`.
@@ -107,4 +106,3 @@ Nothing leaves the phone except the update check to GitHub. History is stored in
 ## Layout
 
 See `docs/ARCHITECTURE.md`.
->>>>>>> d659f58 (Initial commit: Pebble Battery Android app source)
