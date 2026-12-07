@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pebble Battery</string>
+    <string name="w_level_ring">Level ring</string>
+    <string name="w_level_bar">Level bar</string>
+    <string name="w_speed">Charging speed</string>
+    <string name="w_temp">Temperature</string>
+    <string name="w_health">Health</string>
+    <string name="w_time">Time left</string>
+    <string name="w_screen">Screen time</string>
+    <string name="w_drain">Drain graph</string>
+    <string name="w_session">Last session</string>
+    <string name="w_combo">Battery overview</string>
+    <string name="w_bt">Bluetooth devices</string>
+    <string name="w_desc">Follows your Pebble Battery theme</string>
+</resources>

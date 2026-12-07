@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pebble_window">#E9EDE2</color>
+    <style name="Theme.Pebble" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/pebble_window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <!-- Always-on display: black, no window animation -->
+    <style name="Theme.Pebble.Aod" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+    <!-- Android 12+ system splash: sage background, then our own animated splash takes over -->
+    <style name="Theme.Pebble.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#27401A</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_blank</item>
+        <item name="postSplashScreenTheme">@style/Theme.Pebble</item>
+    </style>
+</resources>

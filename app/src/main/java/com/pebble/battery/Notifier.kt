@@ -1,0 +1,112 @@
+package com.pebble.battery
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
+
+object Notifier {
+    const val CH_ONGOING = "ongoing"
+    const val CH_ALERT = "alerts"
+    const val CH_QUIET = "quiet"
+    const val CH_REPORT = "report"
+    const val ID_ONGOING = 1001
+
+    fun ensureChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(NotificationChannel(CH_ONGOING, "Battery monitor", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "The always-visible reading that keeps the monitor running"; setShowBadge(false)
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Battery alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+            description = "Full, low, hot and fast-drain alarms"; enableVibration(true); setSound(null, null)    // the sound is played by AlarmPlayer at your alarm volume
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Quiet alarms", NotificationManager.IMPORTANCE_LOW).apply { description = "Alarms that fire during quiet hours: no sound, no vibration" })
+        nm.createNotificationChannel(NotificationChannel(CH_REPORT, "Reports", NotificationManager.IMPORTANCE_DEFAULT).apply { description = "Charge summaries and overnight drain"; setSound(null, null) })
+    }
+
+    private fun canPost(ctx: Context) = Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun open(ctx: Context, page: String? = null): PendingIntent {
+        val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        if (page != null) i.putExtra("page", page)
+        return PendingIntent.getActivity(ctx, page?.hashCode() ?: 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun post(ctx: Context, id: Int, n: Notification) {
+        if (!canPost(ctx)) return
+        try { ctx.getSystemService(NotificationManager::class.java)?.notify(id, n) } catch (e: Exception) { }
+    }
+
+    /** A 96 px white-on-transparent bitmap of a short number: the status bar shows it as the notification's small icon. */
+    fun numberBitmap(text: String): Bitmap {
+        val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textAlign = Paint.Align.CENTER; textSize = 84f }
+        while (p.measureText(text) > 92f && p.textSize > 20f) p.textSize -= 4f
+        c.drawText(text, 48f, 48f - (p.ascent() + p.descent()) / 2f, p)
+        return bmp
+    }
+
+    /** What the status bar number says for the user's choice. Mode 3 alternates between level and temperature every 30 seconds. */
+    fun statusText(s: Sample, mode: Int, tempF: Boolean, nowMs: Long = System.currentTimeMillis()): String? = when (mode) {
+        1 -> "${s.level}"
+        2 -> (if (tempF) cToF(s.tempC) else s.tempC).toInt().toString()
+        3 -> if ((nowMs / 30_000) % 2 == 0L) "${s.level}" else (if (tempF) cToF(s.tempC) else s.tempC).toInt().toString()
+        else -> null
+    }
+
+    /** The notification the monitor service shows. [s] is null until the first reading. */
+    fun ongoing(ctx: Context, s: Sample?, st: Settings): Notification {
+        val b = NotificationCompat.Builder(ctx, CH_ONGOING).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE).setContentIntent(open(ctx))
+        val num = if (s != null) statusText(s, st.statusIcon, st.tempF) else null
+        if (num != null) b.setSmallIcon(IconCompat.createWithBitmap(numberBitmap(num))) else b.setSmallIcon(R.drawable.ic_notif)
+        if (s == null) return b.setContentTitle("Pebble Battery").setContentText("Starting…").build()
+        val state = when { s.charging -> "charging"; s.plugged && s.status == STATUS_FULL -> "full"; s.plugged -> "plugged in"; else -> "on battery" }
+        val extra = when {
+            s.charging && Hub.ttf != null -> "${fmtMin(Hub.ttf!!.offMin)} to full"
+            !s.plugged && Hub.drain?.minLeft != null -> "about ${fmtMin(Hub.drain!!.minLeft!!)} left"
+            else -> plugName(s.plug)
+        }
+        b.setContentTitle("${s.level}% · $state").setContentText("${fmtTemp(s.tenthC, st.tempF)} · ${fmtW(s.watts)} · $extra")
+        return b.build()
+    }
+
+    fun alarm(ctx: Context, e: AlarmEvent, st: Settings) {
+        val (title, body) = alarmText(e, st.tempF)
+        val b = NotificationCompat.Builder(ctx, if (e.silent) CH_QUIET else CH_ALERT).setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setContentIntent(open(ctx))
+            .setPriority(if (e.silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM)
+        post(ctx, 2000 + e.kind.ordinal, b.build())
+        if (!e.silent) AlarmPlayer.play(ctx, st.alarms.volume, st.alarms.vibrate)
+    }
+
+    fun summary(ctx: Context, s: Session, st: Settings) {
+        val gained = s.endLevel - s.startLevel
+        val text = "${if (gained >= 0) "+" else ""}$gained% in ${fmtDur(s.ms)} · ${fmtW(s.avgW)} avg · peak ${fmtTemp(s.maxT10, st.tempF)}" + if (s.score > 0) " · score ${s.score}" else ""
+        val b = NotificationCompat.Builder(ctx, CH_REPORT).setSmallIcon(R.drawable.ic_notif).setContentTitle(if (s.full) "Charged to full" else "Charge finished")
+            .setContentText(text).setAutoCancel(true).setContentIntent(open(ctx, "History"))
+        post(ctx, 3001, b.build())
+    }
+
+    fun overnight(ctx: Context, o: Overnight, st: Settings) {
+        val lost = o.startLevel - o.endLevel
+        val text = "${fmtDur((o.to - o.from))} with the screen off. ${fmtPct1(o.pctPerH)} per hour" + if (o.deepShare > 0) ", ${(o.deepShare * 100).toInt()}% of it in deep sleep." else "."
+        val b = NotificationCompat.Builder(ctx, CH_REPORT).setSmallIcon(R.drawable.ic_notif).setContentTitle("Overnight: lost $lost%").setContentText(text)
+            .setAutoCancel(true).setContentIntent(open(ctx, "Reports"))
+        post(ctx, 3002, b.build())
+    }
+}

@@ -1,0 +1,361 @@
+package com.pebble.battery
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Hub.init(this)
+    }
+}
+
+private const val DAY = 86_400_000L
+
+/**
+ * The one place the app's state lives. The monitor service, the background worker, the widgets and the screens all talk to this object.
+ * Readings arrive through [onSample]; everything is processed on one worker thread (so the session tracker and the alarm engine never see two readings at once),
+ * and the results are published as Compose state that the screens read directly.
+ */
+object Hub {
+    private lateinit var appRef: Application
+    val ctx: Context get() = appRef
+
+    // ---------------------------------------------------------------- state the screens read
+    private var _settings: Settings by mutableStateOf(Settings())
+    val settings: Settings get() = _settings          // read-only here: change it with setSettings/update (a public setter would clash with setSettings on the JVM)
+    var cur: Sample? by mutableStateOf(null)
+        private set
+    var samples: List<Sample> by mutableStateOf(emptyList())          // last 7 days
+        private set
+    var sessions: List<Session> by mutableStateOf(emptyList())
+        private set
+    var open: Session? by mutableStateOf(null)
+        private set
+    var health: Health by mutableStateOf(Health())
+        private set
+    var cycles: Int by mutableStateOf(0)
+        private set
+    var cyclesReported: Boolean by mutableStateOf(false)
+        private set
+    var ttf: Ttf? by mutableStateOf(null)
+        private set
+    var drain: Drain? by mutableStateOf(null)
+        private set
+    var overnight: Overnight? by mutableStateOf(null)
+        private set
+    var today: Split by mutableStateOf(Split())
+        private set
+    var last24: Split by mutableStateOf(Split())
+        private set
+    var screenLoadMa: Int by mutableStateOf(350)
+        private set
+    var apps: List<AppShare> by mutableStateOf(emptyList())
+        private set
+    var appsLoading: Boolean by mutableStateOf(false)
+        private set
+    var usageAccess: Boolean by mutableStateOf(false)
+        private set
+    var running: Boolean by mutableStateOf(false)
+        private set
+    var summary: Session? by mutableStateOf(null)
+        private set
+    var bestW: Double by mutableStateOf(0.0)
+        private set
+    var alarmLog: List<AlarmLogEntry> by mutableStateOf(emptyList())
+        private set
+    val bt: List<BtDevice> get() = BtBattery.list
+
+    // ---------------------------------------------------------------- internals
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "pebble-hub").apply { isDaemon = true } }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + worker)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private var all = ArrayList<Sample>()
+    private var sess = ArrayList<Session>()
+    internal val cal = CurrentCal()
+    private var tracker = SessionTracker()
+    private var alarmEngine = AlarmEngine()
+    private var curve: Curve? = null
+    private var initialised = false
+    private var lastDerived = 0L
+    private var lastWidgets = 0L
+    private var lastCompact = 0L
+    private var lastCurve = 0L
+    @Volatile var onLive: ((Sample) -> Unit)? = null
+
+    private inline fun safe(block: () -> Unit) { try { block() } catch (e: Exception) { } }
+
+    fun init(app: Application) {
+        if (initialised) return
+        initialised = true
+        appRef = app
+        _settings = Prefs.read(app)
+        Notifier.ensureChannels(app)
+        usageAccess = UsageReader.hasAccess(app)
+        lastCompact = System.currentTimeMillis()
+        scope.launch { load() }
+        safe { UpdateSchedule.apply(app, settings) }
+        if (settings.setupDone) safe { SampleWorker.schedule(app) }
+    }
+
+    private fun load() {
+        val a = appRef
+        val s = Store.loadSamples(a); val ses = Store.loadSessions(a)
+        val st = Store.state(a)
+        synchronized(lock) { all = s; sess = ses }
+        cal.restore(st.getString("cal", "") ?: "")
+        tracker = SessionTracker.restore(st.getString("tracker", null))
+        alarmEngine = AlarmEngine.restore(st.getString("alarm", null))
+        bestW = ses.filter { it.isCharge }.maxOfOrNull { it.avgW } ?: 0.0
+        alarmLog = Store.loadLog(a)
+        if (s.size > 60_000) compact(System.currentTimeMillis())
+        recompute(null)
+    }
+
+    // ---------------------------------------------------------------- readings come in here
+    fun onSample(s: Sample, event: Boolean = false) {
+        cur = s
+        scope.launch { handle(s, event) }
+    }
+
+    private fun handle(s: Sample, event: Boolean) {
+        val a = appRef; val st = settings
+        val prev = synchronized(lock) { all.lastOrNull() }
+        val interval = st.intervalSec.coerceIn(10, 3600) * 1000L
+        val changed = prev == null || s.level != prev.level || s.plug != prev.plug || s.screen != prev.screen || s.status != prev.status
+        val due = prev == null || s.t - prev.t >= interval * 0.8
+        var stored = false
+        if (prev == null || s.t > prev.t) {
+            if (due || changed || event) {
+                stored = true
+                synchronized(lock) { all.add(s) }
+                Store.appendSample(a, s)
+                tracker.bestW = bestW
+                tracker.feed(s)?.let { onClosed(it) }
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val off = drain?.offPctPerH?.takeIf { !s.screen && it > 0 }
+                for (e in alarmEngine.check(s, st.alarms, off, hour)) fire(e, st)
+                saveState()
+            }
+        }
+        open = tracker.running(s.t)
+        onLive?.invoke(s)
+        if (stored || s.t - lastDerived > 30_000) recompute(s)
+        safe { Overlay.sync(a) }
+        if (stored && (changed || s.t - lastWidgets > 60_000)) { lastWidgets = s.t; safe { Widgets.refreshAll(a) } }
+        if (stored && s.t - lastCompact > 6 * 3_600_000L) compact(s.t)
+    }
+
+    private fun onClosed(c: Session) {
+        val a = appRef
+        synchronized(lock) { sess.add(c) }
+        Store.appendSession(a, c)
+        if (c.isCharge && c.avgW > bestW) bestW = c.avgW
+        if (c.isCharge && (c.delta != 0 || c.mAh > 0)) {
+            summary = c
+            if (settings.summaryNote) safe { Notifier.summary(a, c, settings) }
+        }
+        curve = null
+    }
+
+    private fun fire(e: AlarmEvent, st: Settings) {
+        safe { Notifier.alarm(appRef, e, st) }
+        val (t, b) = alarmText(e, st.tempF)
+        alarmLog = (listOf(AlarmLogEntry(System.currentTimeMillis(), t, b)) + alarmLog).take(50)
+        Store.saveLog(appRef, alarmLog)
+    }
+
+    private fun saveState() {
+        Store.state(appRef).edit().putString("tracker", tracker.encode()).putString("alarm", alarmEngine.encode()).putString("cal", cal.state()).apply()
+    }
+
+    private fun compact(now: Long) {
+        val snap = synchronized(lock) { all.toList() }
+        val c = Compactor.compact(snap, now)
+        synchronized(lock) { all = ArrayList(c) }
+        Store.rewriteSamples(appRef, c)
+        lastCompact = now
+    }
+
+    private fun tail(cutoff: Long): List<Sample> = synchronized(lock) {
+        var i = all.size
+        while (i > 0 && all[i - 1].t >= cutoff) i--
+        ArrayList(all.subList(i, all.size))
+    }
+
+    private fun startOfDay(now: Long): Long = Calendar.getInstance().apply { timeInMillis = now; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+
+    private fun capacity(c: Sample): Int = when {
+        health.capMah > 0 -> health.capMah
+        settings.designMah > 0 -> settings.designMah
+        c.uah > 0 && c.level >= 15 -> (c.uah / 1000.0 * 100 / c.level).toInt()
+        else -> 0
+    }
+
+    /** Everything derived from the history. Cheap enough to run every 30 seconds. */
+    private fun recompute(c0: Sample?) {
+        val now = System.currentTimeMillis(); lastDerived = now
+        val st = settings
+        val week = tail(now - 7 * DAY)
+        val ses = synchronized(lock) { sess.toList() }
+        samples = week; sessions = ses
+        health = HealthEst.estimate(ses, st.designMah, now)
+        cyclesReported = Sampler.cycleCount >= 0
+        cycles = if (cyclesReported) Sampler.cycleCount else HealthEst.cycles(ses, if (st.designMah > 0) st.designMah else health.capMah).roundToInt()
+        today = UsageMath.split(week, startOfDay(now), now)
+        last24 = UsageMath.split(week, now - DAY, now)
+        screenLoadMa = UsageMath.screenLoadMa(week)
+        if (curve == null || now - lastCurve > 10 * 60_000L) { curve = CurveLearn.learn(week); lastCurve = now }
+        val c = c0 ?: cur
+        if (c != null) {
+            ttf = if (c.charging) Ttfmath.timeToFull(c.level, capacity(c), c.mA, curve, screenLoadMa) else null
+            drain = if (!c.plugged) DrainEst.estimate(week, now, c.level) else null
+        }
+        overnight = DrainEst.overnight(week, now)
+    }
+
+    // ---------------------------------------------------------------- events from the service
+    fun markRunning(b: Boolean) { running = b }
+
+    fun onScreen(on: Boolean) {
+        scope.launch {
+            if (on) checkOvernight()
+            safe { Aod.onScreen(appRef, on) }
+        }
+    }
+
+    fun onPower(plugged: Boolean) {
+        scope.launch { safe { Aod.onPower(appRef, plugged) } }
+    }
+
+    private fun checkOvernight() {
+        if (!settings.overnightNote) return
+        val now = System.currentTimeMillis()
+        val o = DrainEst.overnight(tail(now - 36 * 3_600_000L), now) ?: return
+        val st = Store.state(appRef)
+        if (now - o.to < 15 * 60_000L && st.getLong("ovTo", 0L) != o.to) {
+            st.edit().putLong("ovTo", o.to).apply()
+            safe { Notifier.overnight(appRef, o, settings) }
+        }
+    }
+
+    // ---------------------------------------------------------------- actions for the screens
+    fun setSettings(s: Settings) {
+        val old = settings
+        _settings = s
+        Prefs.write(appRef, s)
+        scope.launch {
+            if (old.designMah != s.designMah || old.calib != s.calib) recompute(cur)
+            if (old.updAuto != s.updAuto) safe { UpdateSchedule.apply(appRef, s) }
+            if (old.theme != s.theme || old.accent != s.accent || old.customAccent != s.customAccent) safe { Widgets.refreshAll(appRef) }
+            safe { Overlay.sync(appRef) }
+            cur?.let { onLive?.invoke(it) }
+        }
+    }
+
+    fun update(f: (Settings) -> Settings) = setSettings(f(settings))
+
+    fun setDesign(mAh: Int) = update { it.copy(designMah = mAh.coerceIn(0, 30_000)) }
+
+    fun startMonitor() {
+        safe { SampleWorker.schedule(appRef) }
+        safe { MonitorService.start(appRef) }
+    }
+
+    fun stopMonitor() {
+        safe { MonitorService.stop(appRef) }
+        running = false
+    }
+
+    fun refreshUsageAccess() { usageAccess = UsageReader.hasAccess(appRef) }
+
+    fun refreshApps() {
+        if (appsLoading) return
+        appsLoading = true
+        ioScope.launch {
+            try {
+                usageAccess = UsageReader.hasAccess(appRef)
+                if (!usageAccess) apps = emptyList() else {
+                    val now = System.currentTimeMillis()
+                    apps = AppMath.allocate(UsageReader.foreground(appRef, startOfDay(now), now), today.onMah, today.offMah)
+                }
+            } catch (e: Exception) { apps = emptyList() } finally { appsLoading = false }
+        }
+    }
+
+    fun clearSummary() { summary = null }
+
+    /** Recalculates health, time to full and drain from the stored readings (the Recalculate button). */
+    fun recalc() { scope.launch { recompute(cur) } }
+
+    fun chargeCurve(): Curve? = curve
+
+    fun report(days: Int): ReportData {
+        val now = System.currentTimeMillis()
+        return ReportMath.build(tail(now - days * DAY), synchronized(lock) { sess.toList() }, apps, health, now - days * DAY, now)
+    }
+
+    fun sessionsOf(kind: Int): List<Session> = sessions.filter { it.kind == kind }
+
+    fun csvSamples(): String = Csv.samples(synchronized(lock) { all.toList() })
+    fun csvSessions(): String = Csv.sessions(synchronized(lock) { sess.toList() })
+
+    fun bundle(): ByteArray {
+        val (s, ses) = synchronized(lock) { all.toList() to sess.toList() }
+        val m = LinkedHashMap<String, String>()
+        Prefs.raw(appRef).all.forEach { (k, v) -> BundleFormat.typed(v)?.let { m[k] = it } }
+        return BundleFormat.encode(s, ses, m)
+    }
+
+    /** Replaces the history and the settings with a backup. False when the bytes are not a backup. */
+    fun restore(b: ByteArray): Boolean {
+        val d = BundleFormat.decode(b) ?: return false
+        if (d.samples.isEmpty() && d.sessions.isEmpty() && d.settings.isEmpty()) return false
+        val a = appRef
+        synchronized(lock) { all = ArrayList(d.samples); sess = ArrayList(d.sessions) }
+        Store.rewriteSamples(a, d.samples); Store.rewriteSessions(a, d.sessions)
+        val e = Prefs.raw(a).edit().clear()
+        for ((k, v) in d.settings) when (val x = BundleFormat.untyped(v)) {
+            is Int -> e.putInt(k, x); is Long -> e.putLong(k, x); is Boolean -> e.putBoolean(k, x); is Float -> e.putFloat(k, x); is String -> e.putString(k, x)
+        }
+        e.apply()
+        _settings = Prefs.read(a)
+        scope.launch {
+            tracker = SessionTracker(); alarmEngine = AlarmEngine(); saveState()
+            bestW = d.sessions.filter { it.isCharge }.maxOfOrNull { it.avgW } ?: 0.0
+            curve = null; recompute(cur)
+        }
+        return true
+    }
+
+    fun clearHistory() {
+        scope.launch {
+            synchronized(lock) { all.clear(); sess.clear() }
+            Store.clearAll(appRef)
+            tracker = SessionTracker(); alarmEngine = AlarmEngine(); curve = null
+            summary = null; alarmLog = emptyList(); bestW = 0.0
+            recompute(cur)
+        }
+    }
+
+    fun testAlarm(kind: AlarmKind) {
+        val a = settings.alarms
+        val v = when (kind) {
+            AlarmKind.Full -> a.fullLevel.toDouble(); AlarmKind.Level -> a.level.toDouble(); AlarmKind.Low -> a.low.toDouble(); AlarmKind.Critical -> a.critical.toDouble()
+            AlarmKind.Hot -> a.heatC.toDouble(); AlarmKind.Cold -> a.coldC.toDouble(); AlarmKind.FastDrain -> a.drainPctH
+        }
+        safe { Notifier.alarm(appRef, AlarmEvent(kind, v, false), settings) }
+    }
+}

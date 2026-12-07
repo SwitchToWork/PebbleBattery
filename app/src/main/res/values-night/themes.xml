@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pebble_window">#161719</color>
+    <style name="Theme.Pebble" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/pebble_window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
