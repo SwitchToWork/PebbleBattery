@@ -28,16 +28,30 @@ jobs:
       - name: Build the debug APK
         shell: bash
         run: |
-          exec > >(tee build.log) 2>&1
+          # Every command appends straight to build.log (no pipe, no buffering),
+          # so the log is complete even when the step dies part-way.
+          : > build.log
+          exec 3>>build.log
+          BASH_XTRACEFD=3
+          PS4='+ '
           set -x
-          status=0
-          run() { echo; echo "### $*"; "$@"; status=$?; echo "### exit=$status ($*)"; return 0; }
+          set +e
 
-          echo "== jdks present =="
-          ls -d /usr/lib/jvm/* || true
-          echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
+          say() { echo "$*" >> build.log; }
+          run() {
+            say "### $*"
+            "$@" >> build.log 2>&1
+            local s=$?
+            say "### exit=$s: $*"
+            return $s
+          }
+          trap 'say "### STEP EXIT=$? at line $LINENO"' EXIT
 
-          echo "== java 17 =="
+          say "== jdks =="
+          ls -d /usr/lib/jvm/* >> build.log 2>&1
+          say "ANDROID_HOME=${ANDROID_HOME:-unset}"
+
+          say "== java 17 =="
           JDK17="$(ls -d /usr/lib/jvm/temurin-17* /usr/lib/jvm/java-17* /usr/lib/jvm/msopenjdk-17* 2>/dev/null | head -1)"
           if [ -z "$JDK17" ]; then
             run curl -sSL -o /tmp/jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
@@ -48,29 +62,30 @@ jobs:
           export JAVA_HOME="$JDK17"
           export PATH="$JAVA_HOME/bin:$PATH"
           run java -version
-          echo "JAVA_HOME=$JAVA_HOME"
+          say "JAVA_HOME=$JAVA_HOME"
 
-          echo "== gradle =="
+          say "== gradle =="
           run curl -sSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
           run unzip -q -o /tmp/gradle.zip -d "$HOME/tools"
           export PATH="$HOME/tools/gradle-${GRADLE_VERSION}/bin:$PATH"
           run gradle --version
 
-          echo "== android sdk =="
+          say "== android sdk =="
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
-          ls "$SDK/platforms" "$SDK/build-tools" || true
+          ls "$SDK/platforms" "$SDK/build-tools" >> build.log 2>&1
           if [ ! -d "$SDK/platforms/android-35" ] || [ ! -d "$SDK/build-tools/35.0.0" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >> build.log 2>&1
             run "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
           fi
-          echo "sdk.dir=$SDK" > local.properties
+          say "sdk.dir=$SDK" > local.properties
 
-          echo "== build =="
+          say "== build =="
           run gradle :app:assembleDebug --no-daemon --console=plain --stacktrace
+          status=$?
 
-          echo "== result =="
-          ls -l app/build/outputs/apk/debug/ || true
+          say "== result =="
+          ls -l app/build/outputs/apk/debug/ >> build.log 2>&1
           exit $status
 
       - name: Upload the APK as an artifact
