@@ -32,7 +32,7 @@ class MonitorService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_BATTERY_CHANGED -> Sampler.fromIntent(ctx, i, Hub.cal, Hub.settings.calib)?.let { Hub.onSample(it, false) }
+                Intent.ACTION_BATTERY_CHANGED -> Sampler.fromIntent(ctx, i, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
                 Intent.ACTION_SCREEN_ON -> { sample(true); Hub.onScreen(true) }
                 Intent.ACTION_SCREEN_OFF -> { sample(true); Hub.onScreen(false) }
                 Intent.ACTION_POWER_CONNECTED -> { sample(true); Hub.onPower(true) }
@@ -42,7 +42,7 @@ class MonitorService : Service() {
     }
 
     private fun sample(event: Boolean) {
-        Sampler.read(this, Hub.cal, Hub.settings.calib)?.let { Hub.onSample(it, event) }
+        Sampler.read(this, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, event) }
     }
 
     override fun onCreate() {

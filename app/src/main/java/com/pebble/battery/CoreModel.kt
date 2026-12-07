@@ -67,6 +67,7 @@ data class AlarmCfg(
 data class Split(
     val onMs: Long = 0, val offMs: Long = 0, val awakeMs: Long = 0, val deepMs: Long = 0,
     val onMah: Double = 0.0, val offMah: Double = 0.0, val startLevel: Int = 0, val endLevel: Int = 0, val spanMs: Long = 0,
+    val onPct: Double = 0.0, val offPct: Double = 0.0,    // battery points lost while the screen was on / off (unplugged time only)
 )
 
 enum class Confidence(val label: String) { None("Not enough data"), Low("Low confidence"), Medium("Medium confidence"), High("High confidence") }

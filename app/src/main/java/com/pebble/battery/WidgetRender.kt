@@ -90,7 +90,7 @@ object WidgetRender {
         val bmp = Bitmap.createBitmap((w * dens).roundToInt().coerceAtLeast(1), (h * dens).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp); c.scale(dens, dens)
         val k = ink(ctx); val pen = Pen(ctx); val st = Hub.settings
-        val cur = Hub.cur ?: try { Sampler.read(ctx, Hub.cal, st.calib) } catch (e: Exception) { null }
+        val cur = Hub.cur ?: try { Sampler.read(ctx, Hub.cal, st.calib, st.designMah) } catch (e: Exception) { null }
         pen.fill(c, RectF(0f, 0f, w, h), min(28f, min(w, h) / 2.3f), k.card)
         val pad = 14f
         when (kind) {

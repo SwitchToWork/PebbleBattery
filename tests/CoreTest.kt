@@ -259,6 +259,21 @@ fun main() {
     // ---------------------------------------------------------------- formatting
     check("fmtDur", fmtDur(30_000) == "<1m" && fmtDur(45 * MIN) == "45m" && fmtDur(125 * MIN) == "2h 05m" && fmtDur(27 * 60 * MIN) == "1d 3h")
     check("fmtMah fmtW fmtTemp", fmtMah(4820) == "4,820 mAh" && fmtW(12.44) == "12.4 W" && fmtW(0.01) == "<0.1 W" && fmtTemp(334, false) == "33.4°C" && fmtTemp(334, true) == "92.1°F")
+    check("fmtDurS shows seconds under an hour", fmtDurS(47 * 60_000L + 52_000) == "47m 52s" && fmtDurS(0) == "0s" && fmtDurS(6 * 3_600_000L + 6 * 60_000) == "6h 06m" && fmtDurS(9_000) == "9s" && fmtDurS(27 * 3_600_000L) == "1d 3h")
+    run {
+        // the notification details: percent and time lost with the screen on and off since a start time
+        fun smp(t: Long, lvl: Int, screen: Boolean, up: Long, real: Long) = Sample(t, lvl, -500, 3800, 300, PLUG_NONE, 0, screen, up, real, STATUS_DISCHARGING)
+        val sp = UsageMath.split(listOf(smp(0, 50, true, 0, 0), smp(10 * MIN, 48, false, 10 * MIN, 10 * MIN), smp(40 * MIN, 47, false, 15 * MIN, 40 * MIN)), 0, 40 * MIN)
+        check("split: time on and off", sp.onMs == 10 * MIN && sp.offMs == 30 * MIN && sp.deepMs == 25 * MIN && sp.awakeMs == 5 * MIN)
+        check("split: percent lost on and off", Math.abs(sp.onPct - 2.0) < 1e-9 && Math.abs(sp.offPct - 1.0) < 1e-9)
+        val none = UsageMath.split(emptyList(), 0, 1000)
+        check("split: nothing is zero", none.onMs == 0L && none.onPct == 0.0 && none.offPct == 0.0)
+        // a unit choice that gives an impossible number is ignored
+        val cal = CurrentCal()
+        check("mA chosen but the phone reports micro-amps", cal.toMa(-556_000, Calib(unitMode = 1)) == -556 && cal.toMa(-387, Calib(unitMode = 1)) == -387)
+        check("micro-amps chosen but the phone reports milli-amps", cal.toMa(387, Calib(unitMode = 2)) == 387 && cal.toMa(556_000, Calib(unitMode = 2)) == 556)
+        check("20 000 or more is never milli-amps, even before anything was learned", CurrentCal().toMa(-387_000, Calib()) == -387)
+    }
     check("fmtMa is signed", fmtMa(1240) == "+1,240 mA" && fmtMa(-312) == "-312 mA" && fmtPct1(3.24) == "3.2%")
 
     // ---------------------------------------------------------------- estimators already in CoreEstimate.kt
@@ -270,6 +285,33 @@ fun main() {
         check("inverted sign detection", inv.isInverted(Calib()) && inv.toMa(-1_200_000, Calib()) == 1200)
         check("user override wins", milli.isMicro(Calib(unitMode = 2)) && !inv.isInverted(Calib(signMode = 1)) && micro.toMa(1_500_000, Calib(twoCell = true)) == 3000)
         val rs = CurrentCal(); rs.restore(micro.state()); check("calibration state round trip", rs.state() == micro.state())
+        // a phone that reports milli-amps and is only ever on battery used to be read as micro-amps (0 mA)
+        val onBat = CurrentCal(); repeat(5) { onBat.observe(-387, STATUS_DISCHARGING, PLUG_NONE) }
+        check("milli-amp phone on battery", !onBat.isMicro(Calib()) && onBat.toMa(-387, Calib()) == -387 && onBat.toMa(-540, Calib()) == -540)
+        val onBatU = CurrentCal(); repeat(5) { onBatU.observe(-387_000, STATUS_DISCHARGING, PLUG_NONE) }
+        check("micro-amp phone on battery", onBatU.isMicro(Calib()) && onBatU.toMa(-387_000, Calib()) == -387)
+        val mixed = CurrentCal(); repeat(40) { mixed.observe(-300_000, STATUS_DISCHARGING, PLUG_NONE) }; mixed.observe(-1_200, STATUS_DISCHARGING, PLUG_NONE)
+        check("one tiny idle reading does not flip a micro-amp phone", mixed.isMicro(Calib()))
+    }
+    run {
+        check("normMv: milli-volts stay", normMv(3850) == 3850 && normMv(4380) == 4380 && normMv(8700) == 8700)
+        check("normMv: micro-volts", normMv(3_850_000) == 3850 && normMv(4_123_456) == 4123)
+        check("normMv: whole volts and nonsense", normMv(4) == 4000 && normMv(0) == 0 && normMv(-5) == 0 && normMv(38) == 0 && normMv(500) == 0)
+        val micro = Sample(0, 40, -540, normMv(3_850_000), 328, PLUG_NONE, 0, true, 0, 0, STATUS_DISCHARGING)
+        check("power is right with micro-volt phones", Math.abs(micro.watts - 2.079) < 0.01)
+        check("normUah: micro-amp-hours stay", normUah(1_600_000, 40, 4000) == 1_600_000L && normUah(2_900_000, 80, 3600) == 2_900_000L)
+        check("normUah: milli-amp-hours", normUah(1600, 40, 4000) == 1_600_000L)
+        check("normUah: too big by 1000", normUah(1_600_000_000, 40, 4000) == 1_600_000L)
+        check("normUah: unknown design capacity or low level leaves it alone", normUah(1600, 40, 0) == 1600L && normUah(100, 5, 4000) == 100L && normUah(0, 50, 4000) == 0L)
+        // what an earlier build saved
+        val old = Codec.sample("1000,40,-540,3850000,328,0,1600000,1,5000,6000,3")
+        check("stored micro-volt readings are repaired on load", old != null && old.mV == 3850 && Math.abs(old.watts - 2.079) < 0.01)
+        val clamped = Codec.sample("1000,40,-30000,3765060,329,0,1600000,1,5000,6000,3")
+        check("a clamped current from the wrong unit is dropped on load", clamped != null && clamped.mA == 0 && clamped.mV == 3765 && clamped.watts == 0.0)
+        val ses = Codec.session("2,0,3600000,80,60,800,540,2097.300,330,320,0,1000,2000,3000,0,0,0")
+        check("stored watt averages that are 1000 times too big are repaired", ses != null && Math.abs(ses.avgW - 2.0973) < 0.001)
+        val ok = Codec.session("1,0,3600000,20,60,1600,1500,9.800,330,320,2,1000,2000,3000,70,4000,0")
+        check("a normal watt average is untouched", ok != null && ok.avgW == 9.8)
     }
     run {
         check("speed labels", speedLabel(1.0, PLUG_USB) == "Slow charging" && speedLabel(10.0, PLUG_AC) == "Fast charging" && speedLabel(25.0, PLUG_AC) == "Super fast charging" && speedLabel(0.0, PLUG_NONE) == "Not charging")

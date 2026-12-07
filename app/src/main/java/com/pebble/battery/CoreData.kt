@@ -16,7 +16,7 @@ object Codec {
     fun sample(line: String): Sample? = try {
         val p = line.trim().split(',')
         if (p.size < 10) null else Sample(
-            p[0].toLong(), p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toLong(),
+            p[0].toLong(), p[1].toInt(), p[2].toInt().let { if (Math.abs(it) >= 30_000) 0 else it }, if (p[3].toInt() == 0) 0 else normMv(p[3].toInt()), p[4].toInt(), p[5].toInt(), p[6].toLong(),   // older builds saved micro-volts as they came, and a current of exactly the 30 000 mA limit (the wrong unit, clamped)
             p[7] == "1", p[8].toLong(), p[9].toLong(), if (p.size > 10) p[10].toInt() else STATUS_UNKNOWN,
         )
     } catch (e: Exception) { null }
@@ -27,10 +27,13 @@ object Codec {
         s.onMs, s.awakeMs, s.deepMs, s.score, s.capEst, if (s.full) 1 else 0,
     )
 
+    /** No phone charges at 500 W. An average that big was saved by a build that read micro-volts as milli-volts, so it is 1000 times too big. */
+    private fun fixWatts(w: Double): Double { var v = w; var n = 0; while (v > 500.0 && n < 3) { v /= 1000.0; n++ }; return v }
+
     fun session(line: String): Session? = try {
         val p = line.trim().split(',')
         if (p.size < 17) null else Session(
-            p[0].toInt(), p[1].toLong(), p[2].toLong(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), p[7].toDouble(),
+            p[0].toInt(), p[1].toLong(), p[2].toLong(), p[3].toInt(), p[4].toInt(), p[5].toInt(), p[6].toInt(), fixWatts(p[7].toDouble()),
             p[8].toInt(), p[9].toInt(), p[10].toInt(), p[11].toLong(), p[12].toLong(), p[13].toLong(), p[14].toInt(), p[15].toInt(), p[16] == "1",
         )
     } catch (e: Exception) { null }

@@ -15,12 +15,12 @@ object Sampler {
     @Volatile var cycleCount = -1
 
     /** Reads the current state from the sticky battery broadcast. */
-    fun read(ctx: Context, cal: CurrentCal, calib: Calib): Sample? {
+    fun read(ctx: Context, cal: CurrentCal, calib: Calib, designMah: Int = 0): Sample? {
         val i = ctx.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
-        return fromIntent(ctx, i, cal, calib)
+        return fromIntent(ctx, i, cal, calib, designMah)
     }
 
-    fun fromIntent(ctx: Context, i: Intent, cal: CurrentCal, calib: Calib): Sample? {
+    fun fromIntent(ctx: Context, i: Intent, cal: CurrentCal, calib: Calib, designMah: Int = 0): Sample? {
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
         if (level < 0 || scale <= 0) return null
@@ -39,9 +39,9 @@ object Sampler {
         val mA = if (raw == Long.MIN_VALUE || raw == 0L) 0 else { cal.observe(raw, status, plug); cal.toMa(raw, calib) }
         var uah = try { bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER) } catch (e: Exception) { 0L }
         if (uah == Long.MIN_VALUE || uah < 0) uah = 0L
+        uah = normUah(uah, pct, designMah)                  // some phones give milli-amp-hours
         if (calib.twoCell) uah *= 2
-        var mV = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0)
-        if (mV in 1..99) mV *= 1000                          // a few phones report volts
+        val mV = normMv(i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0))   // some phones give micro-volts or whole volts
         if (Build.VERSION.SDK_INT >= 34) { val c = i.getIntExtra("android.os.extra.CYCLE_COUNT", -1); if (c >= 0) cycleCount = c }
         val pm = ctx.getSystemService(PowerManager::class.java)
         return Sample(System.currentTimeMillis(), pct, mA, mV, i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0), plug, uah, pm?.isInteractive ?: true,

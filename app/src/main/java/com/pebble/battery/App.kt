@@ -58,6 +58,7 @@ object Hub {
     var today: Split by mutableStateOf(Split())
         private set
     var last24: Split by mutableStateOf(Split())
+    var since: Split by mutableStateOf(Split())       // since the running charge or discharge began (the notification's details)
         private set
     var screenLoadMa: Int by mutableStateOf(350)
         private set
@@ -216,6 +217,7 @@ object Hub {
         cycles = if (cyclesReported) Sampler.cycleCount else HealthEst.cycles(ses, if (st.designMah > 0) st.designMah else health.capMah).roundToInt()
         today = UsageMath.split(week, startOfDay(now), now)
         last24 = UsageMath.split(week, now - DAY, now)
+        since = open?.let { UsageMath.split(week, it.start, now) } ?: Split()
         screenLoadMa = UsageMath.screenLoadMa(week)
         if (curve == null || now - lastCurve > 10 * 60_000L) { curve = CurveLearn.learn(week); lastCurve = now }
         val c = c0 ?: cur

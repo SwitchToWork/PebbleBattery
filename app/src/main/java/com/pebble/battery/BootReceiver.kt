@@ -27,7 +27,7 @@ class BootReceiver : BroadcastReceiver() {
 class SampleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         Hub.init(applicationContext as android.app.Application)
-        Sampler.read(applicationContext, Hub.cal, Hub.settings.calib)?.let { Hub.onSample(it, false) }
+        Sampler.read(applicationContext, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
         return Result.success()
     }
 

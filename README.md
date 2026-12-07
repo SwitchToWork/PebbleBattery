@@ -1,13 +1,12 @@
 # Pebble Battery
 This battery monitor app offers a clean, ad-free, and exceptionally fluid user experience, delivering highly accurate data alongside a comprehensive suite of features.
 
-
 A native Android app (Kotlin, Jetpack Compose) with the Battery Guru feature set, built in the Pebble design language from `pebble-downloads-source.zip`.
 "Pebble Battery" is a placeholder name. The package is `com.pebble.battery`, and the app name is one string in `app/src/main/res/values/strings.xml`.
 
 > **Read this first: this code has never been compiled.**
 > It was written without an Android SDK, so nobody has run Gradle on it, installed it on a phone, or seen it on a screen. The pictures from the prototype step were mockups drawn from the zip's real colour tokens, not screenshots of this app.
-> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (146 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
+> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (145 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
 > Expect a few compile errors on the first build, mostly Compose parameter names or imports. The `Build` workflow in `.github/workflows/build.yml` is meant to be that first compile; read its log and fix what it reports. The core logic and the app's structure should not need to change.
 
 ## What is taken from the zip
@@ -52,6 +51,20 @@ Everything is unlocked. There are no ads and no purchases.
 | Themes and accents | Settings | the zip's themes and accents | none |
 | **In-app updates** | Updates | GitHub Releases of this repo (below) | Only installs if every release is signed with the same key |
 | Anonymous screen-on comparison with other phones | not included | would need a server | Left out on purpose |
+
+### Phone quirks the app corrects
+
+Phones disagree about the units they report. The app checks every reading against what a phone can physically do, and it also repairs readings saved by an earlier build.
+
+- **Voltage** may come as micro-volts (3,850,000) or whole volts. It is converted to milli-volts. Without this every power figure is 1000 times too big (a phone showed 2097 W).
+- **Current** may come as micro-amps (most phones) or milli-amps, and with either sign. A value of 20,000 or more can never be milli-amps. If you pick a unit in Settings that gives an impossible number, the pick is ignored for that reading.
+- **Charge counter** (used for health and the per-screen mAh) may come as milli-amp-hours. It is compared with your design capacity and corrected when it is off by exactly 1000.
+
+If a number still looks wrong on your phone, Settings has "Current unit", "Charging shows as" and "Two-cell battery".
+
+### Notification
+
+The ongoing notification follows Voltly's layout. Collapsed: level, state and time left, then current, power and temperature. Expanded: screen on and screen off time with the percent and mAh each used, deep sleep and held-awake time, the drain rate while active, and the time left when used actively or idle ("measuring…" until there is enough data). The numbers cover the running discharge or charge since it began. While charging it shows the charger, speed, how much has been added, and the time to full.
 
 ### Wakelock permission
 

@@ -16,6 +16,9 @@ import android.graphics.Typeface
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 object Notifier {
     const val CH_ONGOING = "ongoing"
@@ -68,6 +71,46 @@ object Notifier {
         else -> null
     }
 
+    private fun pctLost(mah: Double, pts: Double, cap: Int): String {
+        val v = if (cap > 0 && mah > 0) mah * 100.0 / cap else pts
+        return "\u2212" + String.format(Locale.US, "%.1f", v) + "%"
+    }
+    private fun rateText(r: Double?): String = if (r == null || r < 0.05) "measuring…" else String.format(Locale.US, "%.1f%%/h", r)
+    private fun leftText(level: Int, r: Double?): String = if (r == null || r < 0.05) "measuring…" else fmtMin((level / r * 60).roundToInt().coerceIn(1, 99 * 60))
+
+    /**
+     * The expanded notification, in the order Voltly uses: current, power and temperature; screen on and off with the percent and mAh each cost;
+     * deep sleep and held-awake time; the drain rate while active; and the time left when used actively and when idle. The numbers cover the running
+     * discharge (or charge) since it began. The first line is also the collapsed text.
+     */
+    fun details(s: Sample, st: Settings): List<String> {
+        val power = (if (s.mA == 0) "current not reported" else String.format(Locale.US, "%,d mA", abs(s.mA)) + " · " + fmtW(s.watts)) + " · " + fmtTemp(s.tenthC, st.tempF)
+        val sp = Hub.since
+        val screen = "Screen on ${fmtDurS(sp.onMs)} · off ${fmtDurS(sp.offMs)}"
+        if (s.plugged) {
+            val o = Hub.open?.takeIf { it.isCharge }
+            return listOfNotNull(
+                power,
+                plugName(s.plug) + if (s.charging) " · " + speedLabel(s.watts, s.plug) else if (s.status == STATUS_FULL) " · Full" else " · not charging",
+                o?.let { val d = s.level - it.startLevel; "Charged ${if (d >= 0) "+" else ""}$d% · ${it.mAh} mAh in ${fmtDurS(it.ms)}" },
+                if (s.charging) Hub.ttf?.let { "To full: ${fmtMin(it.offMin)} screen off" + (it.onMin?.let { m -> " · ${fmtMin(m)} screen on" } ?: "") } else null,
+                screen,
+                "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
+            )
+        }
+        val cap = Hub.health.capMah.takeIf { it > 0 } ?: st.designMah
+        val d = Hub.drain
+        val idleRate = d?.offPctPerH?.takeIf { it >= 0.05 }?.let { " · Idle ${rateText(it)}" } ?: ""
+        return listOf(
+            power,
+            "Screen on ${fmtDurS(sp.onMs)} · ${pctLost(sp.onMah, sp.onPct, cap)} · ${sp.onMah.roundToInt()} mAh",
+            "Screen off ${fmtDurS(sp.offMs)} · ${pctLost(sp.offMah, sp.offPct, cap)} · ${sp.offMah.roundToInt()} mAh",
+            "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
+            "Active ${rateText(d?.onPctPerH)}$idleRate",
+            "Active ${leftText(s.level, d?.onPctPerH)} · Idle ${leftText(s.level, d?.offPctPerH)}",
+        )
+    }
+
     /** The notification the monitor service shows. [s] is null until the first reading. */
     fun ongoing(ctx: Context, s: Sample?, st: Settings): Notification {
         val b = NotificationCompat.Builder(ctx, CH_ONGOING).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setPriority(NotificationCompat.PRIORITY_LOW)
@@ -75,13 +118,15 @@ object Notifier {
         val num = if (s != null) statusText(s, st.statusIcon, st.tempF) else null
         if (num != null) b.setSmallIcon(IconCompat.createWithBitmap(numberBitmap(num))) else b.setSmallIcon(R.drawable.ic_notif)
         if (s == null) return b.setContentTitle("Pebble Battery").setContentText("Starting…").build()
-        val state = when { s.charging -> "charging"; s.plugged && s.status == STATUS_FULL -> "full"; s.plugged -> "plugged in"; else -> "on battery" }
-        val extra = when {
-            s.charging && Hub.ttf != null -> "${fmtMin(Hub.ttf!!.offMin)} to full"
-            !s.plugged && Hub.drain?.minLeft != null -> "about ${fmtMin(Hub.drain!!.minLeft!!)} left"
-            else -> plugName(s.plug)
+        val state = when { s.charging -> "Charging"; s.plugged && s.status == STATUS_FULL -> "Full"; s.plugged -> "Plugged in"; else -> "Discharging" }
+        val tail = when {
+            s.charging -> Hub.ttf?.let { "${fmtMin(it.offMin)} to full" }
+            !s.plugged -> Hub.drain?.minLeft?.let { "${fmtMin(it)} left" } ?: "estimating time left"
+            else -> null
         }
-        b.setContentTitle("${s.level}% · $state").setContentText("${fmtTemp(s.tenthC, st.tempF)} · ${fmtW(s.watts)} · $extra")
+        val lines = details(s, st)
+        b.setContentTitle("${s.level}% · $state" + (tail?.let { " · $it" } ?: "")).setContentText(lines.first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
         return b.build()
     }
 

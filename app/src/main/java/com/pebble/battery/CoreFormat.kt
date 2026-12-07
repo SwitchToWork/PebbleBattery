@@ -16,6 +16,18 @@ fun fmtDur(ms: Long): String {
     }
 }
 
+/** "47m 52s", "6h 06m", "0s": like fmtDur but with seconds under an hour. */
+fun fmtDurS(ms: Long): String {
+    val t = ms.coerceAtLeast(0) / 1000
+    val h = t / 3600; val m = (t % 3600) / 60; val s = t % 60
+    return when {
+        h >= 24 -> "${h / 24}d ${h % 24}h"
+        h >= 1 -> "${h}h ${m.toString().padStart(2, '0')}m"
+        m >= 1 -> "${m}m ${s.toString().padStart(2, '0')}s"
+        else -> "${s}s"
+    }
+}
+
 fun fmtMin(min: Int): String = fmtDur(min.toLong() * 60_000)
 
 fun fmtMah(mAh: Int): String = String.format(Locale.US, "%,d mAh", mAh)

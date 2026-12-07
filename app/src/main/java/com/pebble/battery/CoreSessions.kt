@@ -123,6 +123,7 @@ class SessionTracker {
                 val a = Acc(p[1].toInt(), start)
                 a.last = Codec.sample(p[3]) ?: return t
                 a.plug = p[4].toInt(); a.uah0 = p[5].toLong(); a.uah1 = p[6].toLong(); a.n = p[7].toInt(); a.sumMa = p[8].toLong(); a.sumW = p[9].toDouble()
+                while (a.n > 0 && a.sumW / a.n > 500.0) a.sumW /= 1000.0     // saved by a build that read micro-volts as milli-volts
                 a.maxT10 = p[10].toInt(); a.sumT10 = p[11].toLong(); a.onMs = p[12].toLong(); a.awakeMs = p[13].toLong(); a.deepMs = p[14].toLong()
                 a.n80 = p[15].toInt(); a.s80 = p[16].toDouble(); a.q80 = p[17].toDouble(); a.full = p[18] == "1"
                 t.pendingSince = p[19].toLong(); t.pendingFirst = if (p[20] == "-") null else Codec.sample(p[20])

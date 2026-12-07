@@ -25,6 +25,7 @@ class CurrentCal {
         val a = abs(raw)
         if (a >= 20_000) uaVotes = min(uaVotes + 1, 5000)
         else if (plug != PLUG_NONE && status == STATUS_CHARGING && a in 100..19_999) maVotes = min(maVotes + 1, 5000)
+        else if (a in 30..2_000) maVotes = min(maVotes + 1, 5000)   // a phone that reports micro-amps never shows 2 mA or less while running, so this is milli-amps. Counts on battery too: before, a milli-amp phone that was never charged was read as micro-amps and showed 0 mA
         if (plug != PLUG_NONE && status == STATUS_CHARGING && a > 50) { if (raw > 0) normal = min(normal + 1, 5000) else inverted = min(inverted + 1, 5000) }
         else if (plug == PLUG_NONE && status == STATUS_DISCHARGING && a > 50) { if (raw < 0) normal = min(normal + 1, 5000) else inverted = min(inverted + 1, 5000) }
     }
@@ -33,13 +34,46 @@ class CurrentCal {
 
     /** Raw CURRENT_NOW to signed milli-amps, positive while charging. */
     fun toMa(raw: Long, c: Calib): Int {
-        var v = if (isMicro(c)) raw / 1000.0 else raw.toDouble()
+        val a = abs(raw)
+        // A reading of 20 000 or more cannot be milli-amps (20 A), so it is micro-amps whatever was learned or chosen.
+        // A chosen unit that gives an impossible number is ignored for that reading: "mA" with 556 000 would have shown a clamped -30 000 mA, and
+        // "µA" with 387 would mean 0.4 mA, which no running phone draws.
+        val micro = when (c.unitMode) { 1 -> a >= 50_000; 2 -> a >= 1_000; else -> a >= 20_000 || isMicro(c) }
+        var v = if (micro) raw / 1000.0 else raw.toDouble()
         if (isInverted(c)) v = -v
         if (c.twoCell) v *= 2
         return v.roundToInt().coerceIn(-30_000, 30_000)
     }
     fun state() = "$uaVotes,$maVotes,$normal,$inverted"
     fun restore(s: String) { val p = s.split(',').mapNotNull { it.toIntOrNull() }; if (p.size == 4) { uaVotes = p[0]; maVotes = p[1]; normal = p[2]; inverted = p[3] } }
+}
+
+// ------------------------------------------------------------------ units the phone may get wrong
+/**
+ * EXTRA_VOLTAGE is meant to be milli-volts (3 850). Some phones report micro-volts (3 850 000) and a few whole volts (4).
+ * Returns milli-volts, or 0 when the number makes no sense. A micro-volt reading used as milli-volts made every power figure 1000 times too big.
+ */
+fun normMv(raw: Int): Int {
+    var v = raw.toLong()
+    if (v <= 0) return 0
+    if (v < 100) v *= 1000
+    while (v > 20_000) v = (v + 500) / 1000
+    return if (v in 2_000..20_000) v.toInt() else 0
+}
+
+/**
+ * CHARGE_COUNTER is meant to be micro-amp-hours. A few phones give milli-amp-hours (a thousand times too small) or a thousand times too much.
+ * With the design capacity known, the reading is compared with what [level] percent of it should be and corrected by 1000 when it is clearly off by that factor.
+ */
+fun normUah(raw: Long, level: Int, designMah: Int): Long {
+    if (raw <= 0 || designMah <= 0 || level < 10) return raw
+    val expected = level / 100.0 * designMah * 1000.0
+    val r = raw / expected
+    return when {
+        r in 0.0002..0.01 -> raw * 1000
+        r in 100.0..5000.0 -> raw / 1000
+        else -> raw
+    }
 }
 
 // ------------------------------------------------------------------ labels
@@ -75,7 +109,7 @@ object ChargeScore {
 object UsageMath {
     /** Splits the samples between [from] and [to] into screen on, screen off, awake (CPU running, screen off) and deep sleep. */
     fun split(samples: List<Sample>, from: Long, to: Long): Split {
-        var on = 0L; var off = 0L; var awake = 0L; var deep = 0L; var onMah = 0.0; var offMah = 0.0
+        var on = 0L; var off = 0L; var awake = 0L; var deep = 0L; var onMah = 0.0; var offMah = 0.0; var onPct = 0.0; var offPct = 0.0
         var first: Sample? = null; var last: Sample? = null
         for (i in 1 until samples.size) {
             val a = samples[i - 1]; val b = samples[i]
@@ -89,12 +123,16 @@ object UsageMath {
             val offPart = span - onPart
             on += onPart; off += offPart
             if (clockOk) { val d = (dReal - dUp).coerceIn(0, offPart); deep += d; awake += offPart - d } else awake += offPart
+            if (a.plug == PLUG_NONE && b.plug == PLUG_NONE && span > 0) {
+                val lost = max(0, a.level - b.level).toDouble(); val f = onPart.toDouble() / span
+                onPct += lost * f; offPct += lost * (1 - f)
+            }
             if (a.plug == PLUG_NONE && b.plug == PLUG_NONE && a.uah > 0 && b.uah > 0) {
                 val drop = (a.uah - b.uah) / 1000.0
                 if (drop > 0 && span > 0) { val f = onPart.toDouble() / span; onMah += drop * f; offMah += drop * (1 - f) }
             }
         }
-        return Split(on, off, awake, deep, onMah, offMah, first?.level ?: 0, last?.level ?: 0, (last?.t ?: 0) - (first?.t ?: 0))
+        return Split(on, off, awake, deep, onMah, offMah, first?.level ?: 0, last?.level ?: 0, (last?.t ?: 0) - (first?.t ?: 0), onPct, offPct)
     }
 
     /** Average extra current (mA) the screen costs, from discharging samples. Defaults to 350 when there is too little data. */
