@@ -2,6 +2,8 @@ package com.pebble.battery
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,6 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 class MainActivity : ComponentActivity() {
+    private val handler = Handler(Looper.getMainLooper())
+
+    /** The monitor service takes a reading every second while the screen is on. When it is not running, the open app does it itself so the numbers are still live. */
+    private val pulser = object : Runnable {
+        override fun run() {
+            if (Hub.settings.setupDone && !Hub.running) Hub.pulse()
+            handler.postDelayed(this, 1000)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -57,6 +69,12 @@ class MainActivity : ComponentActivity() {
         Hub.refreshUsageAccess()
         // the recorder is a foreground service; bring it back if Android stopped it while the app was closed
         if (Hub.settings.setupDone && !Hub.running) Hub.startMonitor()
+        handler.removeCallbacks(pulser); handler.post(pulser)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(pulser)
+        super.onPause()
     }
 
     companion object { private var splashShown = false }

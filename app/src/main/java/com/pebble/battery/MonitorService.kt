@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 
 /**
@@ -29,12 +30,21 @@ class MonitorService : Service() {
         }
     }
 
+    /** A reading every second while the screen is on, so the app, the notification, the overlay and the widgets are live. With the screen off the loop stops (it would keep the phone from deep sleep), and the interval timer above carries on. */
+    private val liveLoop = object : Runnable {
+        override fun run() {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm == null || pm.isInteractive) { sample(false); handler.postDelayed(this, 1000) }
+        }
+    }
+    private fun startLive() { handler.removeCallbacks(liveLoop); handler.post(liveLoop) }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, i: Intent) {
             when (i.action) {
                 Intent.ACTION_BATTERY_CHANGED -> Sampler.fromIntent(ctx, i, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
-                Intent.ACTION_SCREEN_ON -> { sample(true); Hub.onScreen(true) }
-                Intent.ACTION_SCREEN_OFF -> { sample(true); Hub.onScreen(false) }
+                Intent.ACTION_SCREEN_ON -> { sample(true); Hub.onScreen(true); startLive() }
+                Intent.ACTION_SCREEN_OFF -> { handler.removeCallbacks(liveLoop); sample(true); Hub.onScreen(false) }
                 Intent.ACTION_POWER_CONNECTED -> { sample(true); Hub.onPower(true) }
                 Intent.ACTION_POWER_DISCONNECTED -> { sample(true); Hub.onPower(false) }
             }
@@ -61,14 +71,15 @@ class MonitorService : Service() {
         try { BtBattery.start(this); BtBattery.refresh(this) } catch (e: Exception) { }
         Hub.markRunning(true)
         handler.post(tick)
+        startLive()
     }
 
-    /** Updates the ongoing notification when something visible changed, or at least every 30 seconds so the alternating number keeps alternating. */
+    /** Updates the ongoing notification: every second while the screen is on, otherwise when something visible changed or every 30 seconds (so the alternating number keeps alternating). */
     private fun refreshNote(s: Sample) {
         val st = Hub.settings
         val key = "${s.level}|${s.tenthC / 5}|${s.plug}|${s.status}|${st.statusIcon}|${st.tempF}"
         val now = System.currentTimeMillis()
-        if (key == lastNoteKey && now - lastNote < 30_000) return
+        if (s.screen) { if (now - lastNote < 900) return } else if (key == lastNoteKey && now - lastNote < 30_000) return
         lastNoteKey = key; lastNote = now
         try { getSystemService(NotificationManager::class.java)?.notify(Notifier.ID_ONGOING, Notifier.ongoing(this, s, st)) } catch (e: Exception) { }
     }

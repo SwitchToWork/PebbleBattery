@@ -58,6 +58,9 @@ object Hub {
     var today: Split by mutableStateOf(Split())
         private set
     var last24: Split by mutableStateOf(Split())
+    /** Current in mA over the last 10 minutes, one point per reading: every second while the screen is on, so the live chart is full the moment it opens. */
+    var live: List<Pair<Long, Float>> by mutableStateOf(emptyList())
+        private set
     var since: Split by mutableStateOf(Split())       // since the running charge or discharge began (the notification's details)
         private set
     var screenLoadMa: Int by mutableStateOf(350)
@@ -94,6 +97,8 @@ object Hub {
     private var lastWidgets = 0L
     private var lastCompact = 0L
     private var lastCurve = 0L
+    private var lastHeavy = 0L
+    private val liveRing = ArrayList<Pair<Long, Float>>()
     @Volatile var onLive: ((Sample) -> Unit)? = null
 
     private inline fun safe(block: () -> Unit) { try { block() } catch (e: Exception) { } }
@@ -127,9 +132,18 @@ object Hub {
 
     // ---------------------------------------------------------------- readings come in here
     fun onSample(s: Sample, event: Boolean = false) {
-        cur = s
+        cur = s                                    // the screens see every reading at once; storing and the estimates follow on the worker
+        synchronized(liveRing) {
+            if (liveRing.lastOrNull()?.first != s.t) liveRing.add(s.t to s.mA.toFloat())
+            val cut = s.t - 10 * 60_000L
+            while (liveRing.isNotEmpty() && liveRing[0].first < cut) liveRing.removeAt(0)
+            live = ArrayList(liveRing)
+        }
         scope.launch { handle(s, event) }
     }
+
+    /** Takes a reading right now. The service does this every second while the screen is on; the activity does it when no service is running, so the screens are live either way. */
+    fun pulse() { try { Sampler.read(appRef, cal, settings.calib, settings.designMah)?.let { onSample(it) } } catch (e: Exception) { } }
 
     private fun handle(s: Sample, event: Boolean) {
         val a = appRef; val st = settings
@@ -152,10 +166,12 @@ object Hub {
             }
         }
         open = tracker.running(s.t)
+        // While the screen is on everything is worked out every second, and the notification is built from those fresh numbers (it used to be built first,
+        // so it showed the previous round: its figures could differ from the app's). With the screen off nobody is looking, so it stays at the sampling interval.
+        if (stored || s.t - lastDerived >= (if (s.screen) 900 else 30_000)) recompute(s, heavy = stored || s.t - lastHeavy >= 30_000)
         onLive?.invoke(s)
-        if (stored || s.t - lastDerived > 30_000) recompute(s)
         safe { Overlay.sync(a) }
-        if (stored && (changed || s.t - lastWidgets > 60_000)) { lastWidgets = s.t; safe { Widgets.refreshAll(a) } }
+        if ((stored && changed) || s.t - lastWidgets > (if (s.screen) 10_000L else 60_000L)) { lastWidgets = s.t; safe { Widgets.refreshAll(a) } }
         if (stored && s.t - lastCompact > 6 * 3_600_000L) compact(s.t)
     }
 
@@ -205,27 +221,37 @@ object Hub {
         else -> 0
     }
 
-    /** Everything derived from the history. Cheap enough to run every 30 seconds. */
-    private fun recompute(c0: Sample?) {
+    /**
+     * Everything derived from the history. The light figures (time on and off, drain, time left, time to full) are worked out every second while the
+     * screen is on, from the last day only. The heavy ones (health, cycles, the week's samples, the charge curve) need the whole week and run with each stored reading.
+     * A reading that is not stored yet is counted too, so the times tick up every second instead of jumping at each sampling interval.
+     */
+    private fun recompute(c0: Sample?, heavy: Boolean = true) {
         val now = System.currentTimeMillis(); lastDerived = now
         val st = settings
-        val week = tail(now - 7 * DAY)
-        val ses = synchronized(lock) { sess.toList() }
-        samples = week; sessions = ses
-        health = HealthEst.estimate(ses, st.designMah, now)
-        cyclesReported = Sampler.cycleCount >= 0
-        cycles = if (cyclesReported) Sampler.cycleCount else HealthEst.cycles(ses, if (st.designMah > 0) st.designMah else health.capMah).roundToInt()
-        today = UsageMath.split(week, startOfDay(now), now)
-        last24 = UsageMath.split(week, now - DAY, now)
-        since = open?.let { UsageMath.split(week, it.start, now) } ?: Split()
-        screenLoadMa = UsageMath.screenLoadMa(week)
-        if (curve == null || now - lastCurve > 10 * 60_000L) { curve = CurveLearn.learn(week); lastCurve = now }
         val c = c0 ?: cur
+        val o = open
+        val week = if (heavy) tail(now - 7 * DAY) else tail(minOf(now - DAY, startOfDay(now), o?.start ?: Long.MAX_VALUE))
+        val w = if (c != null && (week.isEmpty() || c.t > week.last().t)) week + c else week
+        if (heavy) {
+            lastHeavy = now
+            val ses = synchronized(lock) { sess.toList() }
+            if (week.size != samples.size || week.lastOrNull() !== samples.lastOrNull()) samples = week
+            if (ses.size != sessions.size || ses.lastOrNull() != sessions.lastOrNull()) sessions = ses
+            health = HealthEst.estimate(ses, st.designMah, now)
+            cyclesReported = Sampler.cycleCount >= 0
+            cycles = if (cyclesReported) Sampler.cycleCount else HealthEst.cycles(ses, if (st.designMah > 0) st.designMah else health.capMah).roundToInt()
+            screenLoadMa = UsageMath.screenLoadMa(week)
+            if (curve == null || now - lastCurve > 10 * 60_000L) { curve = CurveLearn.learn(week); lastCurve = now }
+            overnight = DrainEst.overnight(week, now)
+        }
+        today = UsageMath.split(w, startOfDay(now), now)
+        last24 = UsageMath.split(w, now - DAY, now)
+        since = o?.let { UsageMath.split(w, it.start, now) } ?: Split()
         if (c != null) {
             ttf = if (c.charging) Ttfmath.timeToFull(c.level, capacity(c), c.mA, curve, screenLoadMa) else null
-            drain = if (!c.plugged) DrainEst.estimate(week, now, c.level) else null
+            drain = if (!c.plugged) DrainEst.estimate(w, now, c.level) else null
         }
-        overnight = DrainEst.overnight(week, now)
     }
 
     // ---------------------------------------------------------------- events from the service

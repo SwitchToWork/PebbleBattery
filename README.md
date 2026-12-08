@@ -1,5 +1,4 @@
 # Pebble Battery
-This battery monitor app offers a clean, ad-free, and exceptionally fluid user experience, delivering highly accurate data alongside a comprehensive suite of features.
 
 A native Android app (Kotlin, Jetpack Compose) with the Battery Guru feature set, built in the Pebble design language from `pebble-downloads-source.zip`.
 "Pebble Battery" is a placeholder name. The package is `com.pebble.battery`, and the app name is one string in `app/src/main/res/values/strings.xml`.
@@ -43,7 +42,7 @@ Everything is unlocked. There are no ads and no purchases.
 | Number in the status bar | Alarms | ongoing notification whose small icon is drawn per number | Shows in the notification area, not in the system battery icon |
 | Weekly summary, PDF and CSV export | Reports, History | `PdfDocument`, files saved through the system file picker | none |
 | Encrypted backup and restore | Backup | PBKDF2-SHA256 (120,000 rounds) + AES-256-GCM | A lost passphrase cannot be recovered |
-| 11 home-screen widgets | Widgets | drawn by the app with the same palette as the app | Updated on a schedule and on each reading, not every second |
+| 11 home-screen widgets | Widgets | drawn by the app with the same palette as the app | About every 10 seconds while the screen is on, once a minute otherwise. Launchers do not allow per-second widget updates |
 | Always-on screen | Always-on | an activity the app opens: dark, dimmed, pixel-shifted, keeps the display on | **Not Android's own always-on display.** It costs more power than the real one and only runs while it is open. Best on AMOLED |
 | Floating overlay | Overlay | `TYPE_APPLICATION_OVERLAY`, not touchable | Needs "Display over other apps" |
 | Bluetooth device battery | Devices | connected devices' reported battery level | Uses a hidden Android call through reflection. Devices that do not report a level show "not reported", and some phones may report none |
@@ -62,9 +61,16 @@ Phones disagree about the units they report. The app checks every reading agains
 
 If a number still looks wrong on your phone, Settings has "Current unit", "Charging shows as" and "Two-cell battery".
 
+### Live values
+
+While the screen is on, the monitor service takes a reading every second. The app's screens, the notification and the overlay show it at once, and the times (screen on, deep sleep and so on), drain rates, time left and the 10-minute current chart are recalculated every second. With the screen off the per-second loop stops, because waking the phone every second would stop it from reaching deep sleep and would drain the battery. Readings are then taken at the sampling interval in Settings. If the monitor service is not running, the open app takes the per-second readings itself.
+Current and charge counter are live from Android. Voltage and temperature in Android's battery broadcast only change about once a minute, so the app also reads the battery's own files (`/sys/class/power_supply/battery/voltage_now` and `temp`) when the phone lets an app do that. If it does not, those two update about once a minute and everything else is still live.
+
+The drain figures use the same labels everywhere: **Average** (last 24 hours), **Active** (screen on) and **Idle** (screen off). The app and the notification read the same values, and the notification is built after the new figures are worked out.
+
 ### Notification
 
-The ongoing notification follows Voltly's layout. Collapsed: level, state and time left, then current, power and temperature. Expanded: screen on and screen off time with the percent and mAh each used, deep sleep and held-awake time, the drain rate while active, and the time left when used actively or idle ("measuring…" until there is enough data). The numbers cover the running discharge or charge since it began. While charging it shows the charger, speed, how much has been added, and the time to full.
+The ongoing notification follows Voltly's layout. Collapsed: level, state and time left, then current, power and temperature. Expanded: screen on and screen off time with the percent and mAh each used, deep sleep and held-awake time, the drain rate while active, and the time left when used actively or idle ("measuring…" until there is enough data). The numbers cover the running discharge or charge since it began, and refresh every second while the screen is on. While charging it shows the charger, speed, how much has been added, and the time to full.
 
 ### Wakelock permission
 

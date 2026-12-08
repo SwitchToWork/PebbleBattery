@@ -53,6 +53,16 @@ object Notifier {
         try { ctx.getSystemService(NotificationManager::class.java)?.notify(id, n) } catch (e: Exception) { }
     }
 
+    private var numText = ""
+    private var numBmp: Bitmap? = null
+    /** The notification is rebuilt every second while the screen is on; the number only changes now and then, so its bitmap is kept. */
+    @Synchronized private fun cachedNumber(text: String): Bitmap {
+        val have = numBmp
+        if (have != null && numText == text) return have
+        val b = numberBitmap(text); numBmp = b; numText = text
+        return b
+    }
+
     /** A 96 px white-on-transparent bitmap of a short number: the status bar shows it as the notification's small icon. */
     fun numberBitmap(text: String): Bitmap {
         val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
@@ -80,7 +90,7 @@ object Notifier {
 
     /**
      * The expanded notification, in the order Voltly uses: current, power and temperature; screen on and off with the percent and mAh each cost;
-     * deep sleep and held-awake time; the drain rate while active; and the time left when used actively and when idle. The numbers cover the running
+     * deep sleep and held-awake time; the drain rate while active and idle; the time left when used actively and when idle; and the 24 h average the app shows. The numbers cover the running
      * discharge (or charge) since it began. The first line is also the collapsed text.
      */
     fun details(s: Sample, st: Settings): List<String> {
@@ -100,14 +110,14 @@ object Notifier {
         }
         val cap = Hub.health.capMah.takeIf { it > 0 } ?: st.designMah
         val d = Hub.drain
-        val idleRate = d?.offPctPerH?.takeIf { it >= 0.05 }?.let { " · Idle ${rateText(it)}" } ?: ""
         return listOf(
             power,
             "Screen on ${fmtDurS(sp.onMs)} · ${pctLost(sp.onMah, sp.onPct, cap)} · ${sp.onMah.roundToInt()} mAh",
             "Screen off ${fmtDurS(sp.offMs)} · ${pctLost(sp.offMah, sp.offPct, cap)} · ${sp.offMah.roundToInt()} mAh",
             "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
-            "Active ${rateText(d?.onPctPerH)}$idleRate",
+            "Active ${rateText(d?.onPctPerH)} · Idle ${rateText(d?.offPctPerH)}",
             "Active ${leftText(s.level, d?.onPctPerH)} · Idle ${leftText(s.level, d?.offPctPerH)}",
+            "Average ${rateText(d?.pctPerH)} · last 24 h",
         )
     }
 
@@ -116,7 +126,7 @@ object Notifier {
         val b = NotificationCompat.Builder(ctx, CH_ONGOING).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE).setContentIntent(open(ctx))
         val num = if (s != null) statusText(s, st.statusIcon, st.tempF) else null
-        if (num != null) b.setSmallIcon(IconCompat.createWithBitmap(numberBitmap(num))) else b.setSmallIcon(R.drawable.ic_notif)
+        if (num != null) b.setSmallIcon(IconCompat.createWithBitmap(cachedNumber(num))) else b.setSmallIcon(R.drawable.ic_notif)
         if (s == null) return b.setContentTitle("Pebble Battery").setContentText("Starting…").build()
         val state = when { s.charging -> "Charging"; s.plugged && s.status == STATUS_FULL -> "Full"; s.plugged -> "Plugged in"; else -> "Discharging" }
         val tail = when {

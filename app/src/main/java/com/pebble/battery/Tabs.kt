@@ -120,8 +120,10 @@ private fun Hero(c: Sample?) {
                         val d = Hub.drain
                         if (d != null) {
                             Text(f1(d.pctPerH) + "% an hour", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = PB.Ink, style = Pnum)
+                            Text("Average over the last 24 h", fontSize = 11.sp, color = PB.Muted)
                             d.minLeft?.let { Text("About " + fmtMin(it) + " left", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PB.Ink) }
-                            Text("Screen off: " + f1(d.offPctPerH) + "% an hour", fontSize = 12.sp, color = PB.Muted, style = Pnum)
+                            Text("Active (screen on): " + (if (d.onPctPerH >= 0.05) f1(d.onPctPerH) + "% an hour" else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
+                            Text("Idle (screen off): " + (if (d.offPctPerH >= 0.05) f1(d.offPctPerH) + "% an hour" else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
                         } else {
                             Text("Measuring…", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = PB.Ink)
                             Text("The drain rate shows up after about 15 minutes on battery. Now ${fmtMa(c.mA)}.", fontSize = 12.sp, color = PB.Muted, lineHeight = 16.sp)
@@ -152,16 +154,17 @@ private fun WindowCard() {
     val open = Hub.open
     val unplugged = open != null && !open.isCharge
     val from = if (unplugged) open!!.start else startOfToday()
-    val sp = remember(Hub.samples, from) { UsageMath.split(Hub.samples.filter { it.t >= from }, from, System.currentTimeMillis() + 60_000L) }
+    // the same live figures the notification shows: worked out every second while the screen is on
+    val sp = if (unplugged) Hub.since else Hub.today
     Section(if (unplugged) "Since you unplugged at " + clockText(from) else "Today") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatBox("Screen on", fmtDur(sp.onMs), Modifier.weight(1f)); StatBox("Screen off", fmtDur(sp.offMs), Modifier.weight(1f))
+            StatBox("Screen on", fmtDurS(sp.onMs), Modifier.weight(1f)); StatBox("Screen off", fmtDurS(sp.offMs), Modifier.weight(1f))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatBox("Deep sleep", fmtDur(sp.deepMs), Modifier.weight(1f)); StatBox("Awake", fmtDur(sp.awakeMs), Modifier.weight(1f))
+            StatBox("Deep sleep", fmtDurS(sp.deepMs), Modifier.weight(1f)); StatBox("Awake", fmtDurS(sp.awakeMs), Modifier.weight(1f))
         }
-        val lost = sp.startLevel - sp.endLevel; val mah = (sp.onMah + sp.offMah).toInt(); val hours = sp.spanMs / HOUR.toDouble()
-        if (sp.spanMs >= 10 * 60_000L && lost > 0) Fine("Drained $lost%" + (if (mah > 0) " (${thousands(mah)} mAh)" else "") + " in " + fmtDur(sp.spanMs) + ": " + f1(lost / hours) + "% an hour on average.")
+        val lost = sp.startLevel - sp.endLevel; val mah = (sp.onMah + sp.offMah).toInt()
+        if (sp.spanMs >= 10 * 60_000L && lost > 0) Fine("Drained $lost%" + (if (mah > 0) " (${thousands(mah)} mAh)" else "") + " in " + fmtDur(sp.spanMs) + (if (unplugged) " since you unplugged." else " today."))
         else Fine("Not enough time on battery yet to say how much was used.")
     }
 }
@@ -210,19 +213,11 @@ fun ChargingTab() {
 @Composable
 private fun CurrentChartCard(c: Sample?) {
     var mode by remember { mutableIntStateOf(0) }
-    val live = remember { mutableStateListOf<Pair<Long, Float>>().apply { val cut = System.currentTimeMillis() - 10 * 60_000L; addAll(Hub.samples.filter { it.t >= cut }.map { it.t to it.mA.toFloat() }) } }
-    LaunchedEffect(c?.t) {
-        if (c != null && live.lastOrNull()?.first != c.t) {
-            live.add(c.t to c.mA.toFloat())
-            val cut = c.t - 10 * 60_000L
-            live.removeAll { it.first < cut }
-        }
-    }
     val open = Hub.open
     val session = remember(Hub.samples, open?.start, open?.kind) {
         if (open != null && open.isCharge) Hub.samples.filter { it.t >= open.start }.let { w -> val step = max(1, w.size / 200); w.filterIndexed { i, _ -> i % step == 0 || i == w.size - 1 }.map { it.t to it.mA.toFloat() } } else emptyList()
     }
-    val pts = if (mode == 0) live.toList() else session
+    val pts = if (mode == 0) Hub.live else session      // one point a second while the screen is on
     Section("Current, " + if (mode == 0) "last 10 minutes" else "this charge") {
         Segmented(listOf("Live", "This charge"), mode) { mode = it }
         if (pts.size < 2) EmptyNote(if (mode == 1) "Plug in to see this charge's current." else "Readings appear here as they come in.")

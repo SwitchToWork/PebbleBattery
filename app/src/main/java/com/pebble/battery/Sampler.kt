@@ -14,6 +14,9 @@ object Sampler {
     /** The phone's own cycle count, or -1 when it does not report one (Android 14 and newer, and only when the maker fills it in). */
     @Volatile var cycleCount = -1
 
+    @Volatile private var sysFails = 0
+    private fun sysLong(path: String): Long? = try { java.io.File(path).readText().trim().toLongOrNull() } catch (e: Exception) { null }
+
     /** Reads the current state from the sticky battery broadcast. */
     fun read(ctx: Context, cal: CurrentCal, calib: Calib, designMah: Int = 0): Sample? {
         val i = ctx.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
@@ -41,10 +44,22 @@ object Sampler {
         if (uah == Long.MIN_VALUE || uah < 0) uah = 0L
         uah = normUah(uah, pct, designMah)                  // some phones give milli-amp-hours
         if (calib.twoCell) uah *= 2
-        val mV = normMv(i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0))   // some phones give micro-volts or whole volts
+        var mV = normMv(i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0))   // some phones give micro-volts or whole volts
+        var tenthC = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+        // The broadcast only changes about once a minute for voltage and temperature. Where the phone lets an app read the battery's own files they are live,
+        // so they are used when they agree with the broadcast. After five failed tries in a row (blocked by the phone) it stops trying.
+        if (sysFails < 5) {
+            val sv = sysLong("/sys/class/power_supply/battery/voltage_now")?.takeIf { it in 1..Int.MAX_VALUE.toLong() }?.let { normMv(it.toInt()) } ?: 0
+            val sc = sysLong("/sys/class/power_supply/battery/temp")?.toInt()
+            val vOk = sv in 2_000..20_000 && (mV == 0 || Math.abs(sv - mV) <= mV * 0.15)
+            val cOk = sc != null && sc in -200..800 && (tenthC == 0 || Math.abs(sc - tenthC) <= 100)
+            if (vOk) mV = sv
+            if (cOk) tenthC = sc!!
+            sysFails = if (vOk || cOk) 0 else sysFails + 1
+        }
         if (Build.VERSION.SDK_INT >= 34) { val c = i.getIntExtra("android.os.extra.CYCLE_COUNT", -1); if (c >= 0) cycleCount = c }
         val pm = ctx.getSystemService(PowerManager::class.java)
-        return Sample(System.currentTimeMillis(), pct, mA, mV, i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0), plug, uah, pm?.isInteractive ?: true,
+        return Sample(System.currentTimeMillis(), pct, mA, mV, tenthC, plug, uah, pm?.isInteractive ?: true,
             SystemClock.uptimeMillis(), SystemClock.elapsedRealtime(), status)
     }
 }
