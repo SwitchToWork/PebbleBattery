@@ -29,16 +29,16 @@ enum class WidgetKind(val label: String, val size: String, val wDp: Int, val hDp
  * the app's and no widget layout can drift from it. The same function draws the previews on the Widgets page.
  */
 object WidgetRender {
-    private class Ink(val card: Int, val ink: Int, val muted: Int, val accent: Int, val track: Int, val warn: Int, val danger: Int)
+    internal class Ink(val card: Int, val ink: Int, val muted: Int, val accent: Int, val track: Int, val warn: Int, val danger: Int)
 
-    private fun ink(ctx: Context): Ink {
+    internal fun ink(ctx: Context): Ink {
         val s = Hub.settings
         val night = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val p = buildPal(s.theme, s.accent, s.customAccent, null, night)
         return Ink(p.card.toArgb(), p.ink.toArgb(), p.muted.toArgb(), p.accentD.toArgb(), p.seg.toArgb(), p.warn.toArgb(), p.danger.toArgb())
     }
 
-    private class Pen(ctx: Context) {
+    internal class Pen(ctx: Context) {
         val regular: Typeface = try { ResourcesCompat.getFont(ctx, R.font.onegit_sans) ?: Typeface.DEFAULT } catch (e: Exception) { Typeface.DEFAULT }
         val bold: Typeface = Typeface.create(regular, Typeface.BOLD)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -69,7 +69,7 @@ object WidgetRender {
         }
     }
 
-    private fun stateText(cur: Sample?): String = when {
+    internal fun stateText(cur: Sample?): String = when {
         cur == null -> "Waiting"
         cur.plugged && cur.status == STATUS_FULL -> "Full"
         cur.plugged && (cur.charging || cur.mA > 0) -> "Charging"
@@ -77,14 +77,14 @@ object WidgetRender {
         else -> "On battery"
     }
 
-    private fun levelColor(k: Ink, cur: Sample?): Int = when {
+    internal fun levelColor(k: Ink, cur: Sample?): Int = when {
         cur == null || cur.plugged -> k.accent
         cur.level <= 10 -> k.danger
         cur.level <= 20 -> k.warn
         else -> k.accent
     }
 
-    fun bitmap(ctx: Context, kind: WidgetKind, wDp: Int, hDp: Int): Bitmap {
+    fun bitmap(ctx: Context, kind: WidgetKind, wDp: Int, hDp: Int, size: WidgetSize = WidgetSize.Default): Bitmap {
         val dens = ctx.resources.displayMetrics.density
         val w = wDp.coerceIn(40, 420).toFloat(); val h = hDp.coerceIn(40, 420).toFloat()
         val bmp = Bitmap.createBitmap((w * dens).roundToInt().coerceAtLeast(1), (h * dens).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -92,6 +92,7 @@ object WidgetRender {
         val k = ink(ctx); val pen = Pen(ctx); val st = Hub.settings
         val cur = Hub.cur ?: try { Sampler.read(ctx, Hub.cal, st.calib, st.designMah) } catch (e: Exception) { null }
         pen.fill(c, RectF(0f, 0f, w, h), min(28f, min(w, h) / 2.3f), k.card)
+        if (size != WidgetSize.Default) { WidgetSmall.draw(ctx, c, pen, k, kind, size, cur, w, h); return bmp }
         val pad = 14f
         when (kind) {
             WidgetKind.LevelRing -> {

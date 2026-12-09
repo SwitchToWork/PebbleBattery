@@ -12,12 +12,14 @@ App.kt              Application and Hub, the one state holder
 Store / Sampler / MonitorService / BootReceiver / Notifier / UsageReader / AlarmPlayer     Android integration
 Theme / Common / Panel / Motion / Splash / PmIcons     the Pebble design kit, copied from the zip
 BIcons / Charts / Parts                      pieces added for this app, in the same style
+CoreRates / CoreInsight                      pure: one source for every drain rate; maths for the Insight pages (tested)
+InsightPages / InsightCards / InsightCharts / InsightIcons / Diagnostics     Battery info, Battery level, Session, Electric current, Home quick views, Diagnostics
 Screens / Tabs / Sheets / Setup / MainActivity / Pages / Pages2     the UI
-Widgets / WidgetRender / Overlay / BtBattery / NotifListener / AodActivity / Wakelocks / PdfReport     extras
+Widgets / WidgetRender / WidgetSmall / Overlay / BtBattery / NotifListener / AodActivity / Wakelocks / PdfReport     extras
 Updater / UpdateUi / CoreUpdate / CoreJson   in-app updates from GitHub Releases
 ```
 
-UI and services talk to `Hub` only. Hub keeps its observable values as Compose state (`mutableStateOf`), so composables read them directly and recompose when they change. Work runs on one worker thread inside Hub, and state is written back on the main thread.
+UI and services talk to `Hub` only. Hub keeps its observable values (`rates1` for the running discharge, `rates24` for the last day, `capUsed`, `drain`, and so on) as Compose state (`mutableStateOf`), so composables read them directly and recompose when they change. Work runs on one worker thread inside Hub, and state is written back on the main thread.
 
 ## Data flow
 
@@ -29,13 +31,13 @@ UI and services talk to `Hub` only. Hub keeps its observable values as Compose s
 
 ## Core files (all tested)
 
-`CoreModel` (data classes), `CoreFormat` (text), `CoreEstimate` (charge score, health, curve learning, time to full, drain, per-app allocation), `CoreSessions` (session state machine), `CoreAlarms`, `CoreData` (codec, compaction, CSV), `CoreHours` (hourly bins), `CoreReport`, `CoreWake` (`dumpsys batterystats` parser), `CoreCrypto` (backup: PBKDF2 + AES-256-GCM), `CoreBundle` (backup container), `CoreJson`, `CoreUpdate` (version compare, release parsing, asset choice, release-note text).
+`CoreModel` (data classes), `CoreRates` (what the battery gave in a window, split by screen on and off; every rate, the time left and the notification's usage lines come from it), `CoreInsight` (timeline rows, level statistics, zoom and pan of a time axis, bars and forecast, session figures), `CoreFormat` (text), `CoreEstimate` (charge score, health, curve learning, time to full, drain, per-app allocation), `CoreSessions` (session state machine), `CoreAlarms`, `CoreData` (codec, compaction, CSV), `CoreHours` (hourly bins), `CoreReport`, `CoreWake` (`dumpsys batterystats` parser), `CoreCrypto` (backup: PBKDF2 + AES-256-GCM), `CoreBundle` (backup container), `CoreJson`, `CoreUpdate` (version compare, release parsing, asset choice, release-note text).
 
 ## UI
 
-`Ui` (in `Screens.kt`) holds where you are: the tab (Home, Charging, Health, Usage), the open page and the open sheet. `Shell()` draws the tabs, slides pages over them, and shows sheets over that. Every page is `@Composable fun XPage(onBack: () -> Unit)`. Pages: Temp, Alarms, History, Reports, Widgets, Devices, Wakelocks, Aod, Overlay, Backup, Settings, Updates. Sheets: Menu, NewAlarm, Design, Detail (a session). A notification can open a page through the intent extra `page` (`Ui.openByName`).
+`Ui` (in `Screens.kt`) holds where you are: the tab (Home, Charging, Health, Usage), the open page and the open sheet. `Shell()` draws the tabs, slides pages over them, and shows sheets over that. Every page is `@Composable fun XPage(onBack: () -> Unit)`. Pages: Temp, Alarms, History, Reports, Widgets, Devices, Wakelocks, Aod, Overlay, Backup, Settings, Updates, Diagnostics, BatteryInfo, Level, Session, Current. Sheets: Menu, NewAlarm, Design, Detail (a session). A notification can open a page through the intent extra `page` (`Ui.openByName`).
 
-Widgets are one `ImageView` each (`res/layout/widget_image.xml`). `WidgetRender.bitmap` draws the picture with Canvas using the app palette at the size the launcher reports, so widgets match the app exactly.
+Widgets are one `ImageView` each (`res/layout/widget_image.xml`). `WidgetRender.bitmap` draws the picture with Canvas using the app palette at the size the launcher reports, so widgets match the app exactly. Each of the 11 kinds comes in three sizes (`WidgetSize` in `WidgetSmall.kt`): the default size it always had, 2 × 1 and 1 × 1. Temperature and Time left were already 2 × 1, so they only gain a 1 × 1. `WidgetSmall` holds the 2 × 1 and 1 × 1 drawings, laid out in a small design space (about 150 × 70 and 64 × 64) and scaled to the size the launcher reports. Every size is its own provider class (`Widget<Kind>Wide`, `Widget<Kind>Tiny`) with its own manifest receiver and `res/xml/widget_*` file, because Android sets a widget's cell size per provider.
 
 Files (backups, CSV, PDF) go through the system file picker, so the app needs no storage permission.
 

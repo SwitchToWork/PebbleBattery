@@ -39,31 +39,46 @@ import kotlinx.coroutines.withContext
 fun WidgetsPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val c = Hub.cur; val st = Hub.settings
-    fun add(k: WidgetKind) { if (!Widgets.pin(ctx, k)) toast(ctx, "Press and hold the home screen, then pick Widgets and Pebble Battery.") }
+    var sizeSel by remember { mutableStateOf(0) }
+    val size = WidgetSize.entries[sizeSel.coerceIn(0, WidgetSize.entries.size - 1)]
+    fun add(k: WidgetKind) { if (!Widgets.pin(ctx, k, size)) toast(ctx, "Press and hold the home screen, then pick Widgets and Pebble Battery.") }
     @Composable
     fun card(k: WidgetKind, modifier: Modifier) {
-        val bmp = remember(k, c?.t, st.theme, st.accent, st.customAccent, Hub.settings.tempF) { WidgetRender.bitmap(ctx, k, k.wDp, k.hDp).asImageBitmap() }
+        val z = k.resolve(size); val (dw, dh) = k.dims(size)
+        val bmp = remember(k, z, c?.t, st.theme, st.accent, st.customAccent, Hub.settings.tempF) { WidgetRender.bitmap(ctx, k, dw, dh, z).asImageBitmap() }
         SoftCard(modifier, radius = 24.dp) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(PB.Chip).padding(8.dp), contentAlignment = Alignment.Center) {
-                    Image(bmp, k.label, Modifier.fillMaxWidth().aspectRatio(k.wDp.toFloat() / k.hDp), contentScale = ContentScale.Fit)
+                    if (z == WidgetSize.Tiny) Image(bmp, k.label, Modifier.size(dw.dp, dh.dp), contentScale = ContentScale.Fit)
+                    else Image(bmp, k.label, Modifier.fillMaxWidth().aspectRatio(dw.toFloat() / dh), contentScale = ContentScale.Fit)
                 }
                 Text(k.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = PB.Ink)
-                Text(k.size, fontSize = 12.sp, color = PB.Muted)
+                Text(if (z == WidgetSize.Default) k.size else z.label, fontSize = 12.sp, color = PB.Muted)
                 SmallButton("Add", Modifier.fillMaxWidth()) { add(k) }
             }
         }
     }
     PageScaffold("Widgets", onBack) {
-        Text("${WidgetKind.entries.size} layouts for your home screen", fontSize = 13.sp, color = PB.Muted)
-        val narrow = WidgetKind.entries.filter { it.wDp < 200 }; val wide = WidgetKind.entries.filter { it.wDp >= 200 }
-        narrow.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { k -> card(k, Modifier.weight(1f)) }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+        Text("${WidgetKind.entries.size} layouts for your home screen, each in 3 sizes", fontSize = 13.sp, color = PB.Muted)
+        Segmented(listOf("Default", "2 × 1", "1 × 1"), sizeSel) { sizeSel = it }
+        if (size == WidgetSize.Default) {
+            val narrow = WidgetKind.entries.filter { it.wDp < 200 }; val wide = WidgetKind.entries.filter { it.wDp >= 200 }
+            narrow.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { k -> card(k, Modifier.weight(1f)) }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
+            wide.forEach { k -> card(k, Modifier.fillMaxWidth()) }
+        } else {
+            WidgetKind.entries.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { k -> card(k, Modifier.weight(1f)) }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            PanelHint(if (size == WidgetSize.Wide) "Temperature and Time left were already 2 × 1, so they are the same widgets as in the Default list. A 2 × 1 widget can also be stretched wider on the home screen." else "A 1 × 1 widget shows one figure and cannot be resized.")
         }
-        wide.forEach { k -> card(k, Modifier.fillMaxWidth()) }
         PanelHint("Widgets follow your theme and accent. They refresh every few minutes and whenever the level changes, not every second.")
     }
 }

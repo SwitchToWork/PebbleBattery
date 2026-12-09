@@ -81,11 +81,9 @@ object Notifier {
         else -> null
     }
 
-    private fun pctLost(mah: Double, pts: Double, cap: Int): String {
-        val v = if (cap > 0 && mah > 0) mah * 100.0 / cap else pts
-        return "\u2212" + String.format(Locale.US, "%.1f", v) + "%"
-    }
-    private fun rateText(r: Double?): String = if (r == null || r < 0.05) "measuring…" else String.format(Locale.US, "%.1f%%/h", r)
+    private fun pctText(v: Double): String = "\u2212" + String.format(Locale.US, "%.1f", v) + "%"
+    private fun rateText(r: Double?, ma: Int = 0): String =
+        if (r == null || r < 0.05) "measuring…" else String.format(Locale.US, "%.1f%%/h", r) + (if (ma > 0) " (~$ma mA)" else "")
     private fun leftText(level: Int, r: Double?): String = if (r == null || r < 0.05) "measuring…" else fmtMin((level / r * 60).roundToInt().coerceIn(1, 99 * 60))
 
     /**
@@ -108,14 +106,24 @@ object Notifier {
                 "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
             )
         }
-        val cap = Hub.health.capMah.takeIf { it > 0 } ?: st.designMah
+        val cap = Hub.capUsed.takeIf { it > 0 } ?: Hub.health.capMah.takeIf { it > 0 } ?: st.designMah
         val d = Hub.drain
+        // the usage lines and the rates are worked out from the same window ([Hub.rates1]), so "21m 52s, -2.8%" and "7.7%/h" always agree
+        val r = Hub.rates1?.takeIf { it.spanMs > 0 }
+        fun usage(on: Boolean): String {
+            val ms = r?.ms(on) ?: if (on) sp.onMs else sp.offMs
+            val mah = r?.mah(on) ?: if (on) sp.onMah else sp.offMah
+            val pts = if (r != null) r.pct(on, cap) else (if (cap > 0 && mah > 0) mah * 100.0 / cap else if (on) sp.onPct else sp.offPct)
+            return "Screen ${if (on) "on" else "off"} ${fmtDurS(ms)} · ${pctText(pts)} · ${mah.roundToInt()} mAh"
+        }
+        val b = d?.let { RateCalc.basis(it) } ?: ""
+        val tag = if (b.isEmpty() || b == "this discharge") "" else " · $b"
         return listOf(
             power,
-            "Screen on ${fmtDurS(sp.onMs)} · ${pctLost(sp.onMah, sp.onPct, cap)} · ${sp.onMah.roundToInt()} mAh",
-            "Screen off ${fmtDurS(sp.offMs)} · ${pctLost(sp.offMah, sp.offPct, cap)} · ${sp.offMah.roundToInt()} mAh",
+            usage(true),
+            usage(false),
             "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
-            "Active ${rateText(d?.onPctPerH)} · Idle ${rateText(d?.offPctPerH)}",
+            "Active ${rateText(d?.onPctPerH, d?.onMa)} · Idle ${rateText(d?.offPctPerH, d?.offMa)}$tag",
             "Active ${leftText(s.level, d?.onPctPerH)} · Idle ${leftText(s.level, d?.offPctPerH)}",
             "Average ${rateText(d?.pctPerH)} · last 24 h",
         )

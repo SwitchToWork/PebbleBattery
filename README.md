@@ -5,7 +5,7 @@ A native Android app (Kotlin, Jetpack Compose) with the Battery Guru feature set
 
 > **Read this first: this code has never been compiled.**
 > It was written without an Android SDK, so nobody has run Gradle on it, installed it on a phone, or seen it on a screen. The pictures from the prototype step were mockups drawn from the zip's real colour tokens, not screenshots of this app.
-> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (145 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
+> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (230 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
 > Expect a few compile errors on the first build, mostly Compose parameter names or imports. The `Build` workflow in `.github/workflows/build.yml` is meant to be that first compile; read its log and fix what it reports. The core logic and the app's structure should not need to change.
 
 ## What is taken from the zip
@@ -42,12 +42,18 @@ Everything is unlocked. There are no ads and no purchases.
 | Number in the status bar | Alarms | ongoing notification whose small icon is drawn per number | Shows in the notification area, not in the system battery icon |
 | Weekly summary, PDF and CSV export | Reports, History | `PdfDocument`, files saved through the system file picker | none |
 | Encrypted backup and restore | Backup | PBKDF2-SHA256 (120,000 rounds) + AES-256-GCM | A lost passphrase cannot be recovered |
-| 11 home-screen widgets | Widgets | drawn by the app with the same palette as the app | About every 10 seconds while the screen is on, once a minute otherwise. Launchers do not allow per-second widget updates |
+| 11 home-screen widgets, each in three sizes (default, 2 × 1, 1 × 1; 31 widgets in the launcher's list) | Widgets | drawn by the app with the same palette as the app | About every 10 seconds while the screen is on, once a minute otherwise. Launchers do not allow per-second widget updates |
 | Always-on screen | Always-on | an activity the app opens: dark, dimmed, pixel-shifted, keeps the display on | **Not Android's own always-on display.** It costs more power than the real one and only runs while it is open. Best on AMOLED |
 | Floating overlay | Overlay | `TYPE_APPLICATION_OVERLAY`, not touchable | Needs "Display over other apps" |
 | Bluetooth device battery | Devices | connected devices' reported battery level | Uses a hidden Android call through reflection. Devices that do not report a level show "not reported", and some phones may report none |
 | Wakelock monitor | Wakelocks | parses `dumpsys batterystats` | Needs a one-time grant over ADB (below). Which permission your phone wants was not confirmed on a device |
 | Themes and accents | Settings | the zip's themes and accents | none |
+| **Battery info** page: Last 24 hours or Since unplug, time left (total, active, idle), level as line or bars with a dotted forecast, timeline of screen on, screen off, deep sleep, awake and charging | Menu, Battery views; Home, Quick views | from the stored readings; the forecast follows the current average drain | The forecast is an estimate, drawn faint and dotted so it is not mistaken for readings |
+| **Battery level** page: big chart, pinch to zoom, drag to move, ranges All, 7d, 24h, 6h, 1h, lowest, average, highest | Menu, Battery views | the stored readings of the last 7 days | The average is weighted by time |
+| **Session** page: Charging or Discharging since the last plug or unplug, total, screen-on and screen-off time each with charge used or added and the rate in %/h and mA, deep sleep and held awake, time split | Menu, Battery views; Home | the same figures as the notification | Needs a couple of minutes of data before a rate shows |
+| **Electric current** page: live mA, watts and volts, chart over 1m, 10m, 1h or 6h, average, minimum, maximum | Menu, Battery views; Home | live readings (1 m, 10 m) and stored readings (1 h, 6 h) | Readings jump from second to second; the average is the figure to read |
+| **Quick views** on Home: Battery info, Remaining, Current session, Battery health, Electric current, Active drain, Idle drain | Home, below the level chart | read from the same state as everything else | none |
+| **Diagnostics** | Menu, Battery views | every raw number from the phone next to what the app made of it, and the sum behind each rate; Copy puts it all on the clipboard | The battery files list shows what this phone lets apps read |
 | **In-app updates** | Updates | GitHub Releases of this repo (below) | Only installs if every release is signed with the same key |
 | Anonymous screen-on comparison with other phones | not included | would need a server | Left out on purpose |
 
@@ -66,7 +72,19 @@ If a number still looks wrong on your phone, Settings has "Current unit", "Charg
 While the screen is on, the monitor service takes a reading every second. The app's screens, the notification and the overlay show it at once, and the times (screen on, deep sleep and so on), drain rates, time left and the 10-minute current chart are recalculated every second. With the screen off the per-second loop stops, because waking the phone every second would stop it from reaching deep sleep and would drain the battery. Readings are then taken at the sampling interval in Settings. If the monitor service is not running, the open app takes the per-second readings itself.
 Current and charge counter are live from Android. Voltage and temperature in Android's battery broadcast only change about once a minute, so the app also reads the battery's own files (`/sys/class/power_supply/battery/voltage_now` and `temp`) when the phone lets an app do that. If it does not, those two update about once a minute and everything else is still live.
 
-The drain figures use the same labels everywhere: **Average** (last 24 hours), **Active** (screen on) and **Idle** (screen off). The app and the notification read the same values, and the notification is built after the new figures are worked out.
+The drain figures use the same labels everywhere: **Average** (last 24 hours), **Active** (screen on) and **Idle** (screen off). The app, the notification and the widgets read the same values, and the notification is built after the new figures are worked out.
+
+#### How Active, Idle, Average and time left are worked out
+
+All of it is in `CoreRates.kt`. For a window of time on battery (this discharge since you unplugged, and the last 24 hours) the app adds up the time with the screen on and off, the charge used, and the battery points used.
+
+- **Charge used** comes from the battery's charge counter when it moves in small steps. A few phones update it in big jumps (a drop of 50 mAh at once); then the current readings are added up over time instead. With neither, only the 1% level steps are left.
+- **Percent per hour** is the charge used divided by the battery's size (estimated from your charges, or the size you typed in), divided by the hours. This has no 1% steps, so it settles within a couple of minutes. With level steps only it needs ten minutes and at least one step.
+- **Active and Idle** use this discharge when it has enough data (2 minutes with the screen on, 10 with it off), otherwise the last 24 hours. The Home tab and the notification say which one. The "Screen on 21m 52s, -2.8%" lines and the "Active 7.7%/h" line come from the same window, so they agree: 2.8% in 21m 52s is 7.7%/h.
+- **Average and time left** use the last 24 hours (unplugged time only), so one heavy hour does not decide how long the battery lasts. Time left is the level divided by that average.
+- A figure is left as "measuring…" instead of showing a wild number from too little data.
+
+If a figure still looks wrong, open Menu, Battery views, Diagnostics. It shows the raw reading from the phone, how it was read (micro-amps or milli-amps, sign), the voltage, the charge counter, the battery size used, and the sum behind each rate.
 
 ### Notification
 
@@ -112,7 +130,7 @@ If the repo is private, the app cannot read it (it sends no login). Keep it publ
 
 ## Tests
 
-`bash tests/run.sh` compiles the pure `Core*.kt` files with the Kotlin compiler and runs `tests/CoreTest.kt` and `tests/UpdateTest.kt` (version comparison, release parsing, asset choice, checksum, backup crypto, sessions, alarms, health and drain maths, reports). It needs a Kotlin compiler and a JVM. Nothing in it touches Android or Compose.
+`bash tests/run.sh` compiles the pure `Core*.kt` files with the Kotlin compiler and runs `tests/CoreTest.kt`, `tests/UpdateTest.kt`, `tests/RateTest.kt` and `tests/InsightTest.kt` (version comparison, release parsing, asset choice, checksum, backup crypto, sessions, alarms, health and drain maths, reports; `RateTest` simulates a phone second by second with a known drain and checks the Active, Idle and mAh figures against the truth for a smooth charge counter, a coarse one, and level steps only; `InsightTest` covers the timeline, zoom and pan, forecast bars and the session figures). It needs a Kotlin compiler and a JVM. Nothing in it touches Android or Compose.
 `python3 tools/xref.py` and `python3 tools/members.py` are the heuristic cross-reference checks. They read text, not types, so they print some false positives (they are noted in the script comments) and cannot replace a compile.
 
 ## Permissions the app asks for, and why

@@ -24,42 +24,72 @@ object Widgets {
         WidgetKind.Bluetooth -> WidgetBluetooth::class.java
     }
 
-    private fun component(ctx: Context, kind: WidgetKind) = ComponentName(ctx, provider(kind))
+    private fun providerFor(kind: WidgetKind, size: WidgetSize): Class<*> = when (kind.resolve(size)) {
+        WidgetSize.Default -> provider(kind)
+        WidgetSize.Wide -> when (kind) {
+            WidgetKind.LevelRing -> WidgetLevelRingWide::class.java
+            WidgetKind.LevelBar -> WidgetLevelBarWide::class.java
+            WidgetKind.Speed -> WidgetSpeedWide::class.java
+            WidgetKind.Health -> WidgetHealthWide::class.java
+            WidgetKind.Screen -> WidgetScreenWide::class.java
+            WidgetKind.Drain -> WidgetDrainWide::class.java
+            WidgetKind.Session -> WidgetSessionWide::class.java
+            WidgetKind.Combo -> WidgetComboWide::class.java
+            WidgetKind.Bluetooth -> WidgetBluetoothWide::class.java
+            else -> provider(kind)   // Temperature and Time left are 2 × 1 already
+        }
+        WidgetSize.Tiny -> when (kind) {
+            WidgetKind.LevelRing -> WidgetLevelRingTiny::class.java
+            WidgetKind.LevelBar -> WidgetLevelBarTiny::class.java
+            WidgetKind.Speed -> WidgetSpeedTiny::class.java
+            WidgetKind.Temp -> WidgetTempTiny::class.java
+            WidgetKind.Health -> WidgetHealthTiny::class.java
+            WidgetKind.TimeLeft -> WidgetTimeLeftTiny::class.java
+            WidgetKind.Screen -> WidgetScreenTiny::class.java
+            WidgetKind.Drain -> WidgetDrainTiny::class.java
+            WidgetKind.Session -> WidgetSessionTiny::class.java
+            WidgetKind.Combo -> WidgetComboTiny::class.java
+            WidgetKind.Bluetooth -> WidgetBluetoothTiny::class.java
+        }
+    }
+
+    private fun component(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) = ComponentName(ctx, providerFor(kind, size))
 
     /** Redraws every widget the person has placed. Cheap when there are none. */
-    fun refreshAll(ctx: Context) { for (k in WidgetKind.entries) refresh(ctx, k) }
+    fun refreshAll(ctx: Context) { for (k in WidgetKind.entries) for (z in WidgetSize.entries) if (k.resolve(z) == z) refresh(ctx, k, z) }
 
-    fun refresh(ctx: Context, kind: WidgetKind) {
+    fun refresh(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) {
         try {
             val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(component(ctx, kind))
-            for (id in ids) update(ctx, mgr, id, kind)
+            val ids = mgr.getAppWidgetIds(component(ctx, kind, size))
+            for (id in ids) update(ctx, mgr, id, kind, size)
         } catch (e: Exception) { }
     }
 
-    fun update(ctx: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind) {
+    fun update(ctx: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) {
         try {
             val o = mgr.getAppWidgetOptions(id)
-            val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, kind.wDp).takeIf { it > 0 } ?: kind.wDp
-            val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, kind.hDp).takeIf { it > 0 } ?: kind.hDp
+            val (dw, dh) = kind.dims(size)
+            val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, dw).takeIf { it > 0 } ?: dw
+            val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, dh).takeIf { it > 0 } ?: dh
             val rv = RemoteViews(ctx.packageName, R.layout.widget_image)
-            rv.setImageViewBitmap(R.id.img, WidgetRender.bitmap(ctx, kind, w, h))
-            val open = PendingIntent.getActivity(ctx, kind.ordinal, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            rv.setImageViewBitmap(R.id.img, WidgetRender.bitmap(ctx, kind, w, h, kind.resolve(size)))
+            val open = PendingIntent.getActivity(ctx, kind.ordinal + 100 * kind.resolve(size).ordinal, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             rv.setOnClickPendingIntent(R.id.root, open)
             mgr.updateAppWidget(id, rv)
         } catch (e: Exception) { }
     }
 
     /** Asks the launcher to add a widget (Android 8 and newer). False when this launcher cannot do it from inside an app. */
-    fun pin(ctx: Context, kind: WidgetKind): Boolean = try {
+    fun pin(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default): Boolean = try {
         val mgr = AppWidgetManager.getInstance(ctx)
-        mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(component(ctx, kind), null, null)
+        mgr.isRequestPinAppWidgetSupported && mgr.requestPinAppWidget(component(ctx, kind, size), null, null)
     } catch (e: Exception) { false }
 }
 
-open class BaseWidget(private val kind: WidgetKind) : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) { for (id in appWidgetIds) Widgets.update(context, appWidgetManager, id, kind) }
-    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) { Widgets.update(context, appWidgetManager, appWidgetId, kind) }
+open class BaseWidget(private val kind: WidgetKind, private val size: WidgetSize = WidgetSize.Default) : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) { for (id in appWidgetIds) Widgets.update(context, appWidgetManager, id, kind, size) }
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) { Widgets.update(context, appWidgetManager, appWidgetId, kind, size) }
 }
 
 class WidgetLevelRing : BaseWidget(WidgetKind.LevelRing)
@@ -73,3 +103,25 @@ class WidgetDrain : BaseWidget(WidgetKind.Drain)
 class WidgetSession : BaseWidget(WidgetKind.Session)
 class WidgetCombo : BaseWidget(WidgetKind.Combo)
 class WidgetBluetooth : BaseWidget(WidgetKind.Bluetooth)
+
+// 2 × 1 and 1 × 1 versions. Temperature and Time left were already 2 × 1, so they only have a 1 × 1 added.
+class WidgetLevelRingWide : BaseWidget(WidgetKind.LevelRing, WidgetSize.Wide)
+class WidgetLevelBarWide : BaseWidget(WidgetKind.LevelBar, WidgetSize.Wide)
+class WidgetSpeedWide : BaseWidget(WidgetKind.Speed, WidgetSize.Wide)
+class WidgetHealthWide : BaseWidget(WidgetKind.Health, WidgetSize.Wide)
+class WidgetScreenWide : BaseWidget(WidgetKind.Screen, WidgetSize.Wide)
+class WidgetDrainWide : BaseWidget(WidgetKind.Drain, WidgetSize.Wide)
+class WidgetSessionWide : BaseWidget(WidgetKind.Session, WidgetSize.Wide)
+class WidgetComboWide : BaseWidget(WidgetKind.Combo, WidgetSize.Wide)
+class WidgetBluetoothWide : BaseWidget(WidgetKind.Bluetooth, WidgetSize.Wide)
+class WidgetLevelRingTiny : BaseWidget(WidgetKind.LevelRing, WidgetSize.Tiny)
+class WidgetLevelBarTiny : BaseWidget(WidgetKind.LevelBar, WidgetSize.Tiny)
+class WidgetSpeedTiny : BaseWidget(WidgetKind.Speed, WidgetSize.Tiny)
+class WidgetTempTiny : BaseWidget(WidgetKind.Temp, WidgetSize.Tiny)
+class WidgetHealthTiny : BaseWidget(WidgetKind.Health, WidgetSize.Tiny)
+class WidgetTimeLeftTiny : BaseWidget(WidgetKind.TimeLeft, WidgetSize.Tiny)
+class WidgetScreenTiny : BaseWidget(WidgetKind.Screen, WidgetSize.Tiny)
+class WidgetDrainTiny : BaseWidget(WidgetKind.Drain, WidgetSize.Tiny)
+class WidgetSessionTiny : BaseWidget(WidgetKind.Session, WidgetSize.Tiny)
+class WidgetComboTiny : BaseWidget(WidgetKind.Combo, WidgetSize.Tiny)
+class WidgetBluetoothTiny : BaseWidget(WidgetKind.Bluetooth, WidgetSize.Tiny)

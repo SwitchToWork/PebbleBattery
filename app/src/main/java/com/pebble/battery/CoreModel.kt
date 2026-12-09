@@ -77,7 +77,14 @@ data class Health(val capMah: Int = 0, val percent: Int = 0, val confidence: Con
 
 data class Ttf(val offMin: Int, val onMin: Int?)
 
-data class Drain(val pctPerH: Double, val onPctPerH: Double, val offPctPerH: Double, val minLeft: Int?)
+/**
+ * Drain rates in battery percent per hour. [onMa] and [offMa] are the same rates as an average current. [onSrc] and [offSrc] say which window each rate comes from:
+ * 0 none, 1 the running discharge, 2 the last 24 hours, 3 the old level-step estimate.
+ */
+data class Drain(
+    val pctPerH: Double, val onPctPerH: Double, val offPctPerH: Double, val minLeft: Int?,
+    val onMa: Int = 0, val offMa: Int = 0, val onSrc: Int = 0, val offSrc: Int = 0,
+)
 
 data class Overnight(val from: Long, val to: Long, val startLevel: Int, val endLevel: Int, val deepShare: Double) {
     val hours get() = (to - from) / 3_600_000.0

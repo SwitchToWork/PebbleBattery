@@ -79,6 +79,7 @@ fun HomeTab() {
         HealthGlance()
         WindowCard()
         LevelChartCard()
+        MoreHomeCards()
     }
 }
 
@@ -122,8 +123,9 @@ private fun Hero(c: Sample?) {
                             Text(f1(d.pctPerH) + "% an hour", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = PB.Ink, style = Pnum)
                             Text("Average over the last 24 h", fontSize = 11.sp, color = PB.Muted)
                             d.minLeft?.let { Text("About " + fmtMin(it) + " left", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = PB.Ink) }
-                            Text("Active (screen on): " + (if (d.onPctPerH >= 0.05) f1(d.onPctPerH) + "% an hour" else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
-                            Text("Idle (screen off): " + (if (d.offPctPerH >= 0.05) f1(d.offPctPerH) + "% an hour" else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
+                            Text("Active (screen on): " + (if (d.onPctPerH >= 0.05) f1(d.onPctPerH) + "% an hour" + (if (d.onMa > 0) " · ~${d.onMa} mA" else "") else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
+                            Text("Idle (screen off): " + (if (d.offPctPerH >= 0.05) f1(d.offPctPerH) + "% an hour" + (if (d.offMa > 0) " · ~${d.offMa} mA" else "") else "measuring…"), fontSize = 12.sp, color = PB.Muted, style = Pnum)
+                            RateCalc.basis(d).takeIf { it.isNotEmpty() }?.let { Text("Active and idle: $it", fontSize = 11.sp, color = PB.Muted) }
                         } else {
                             Text("Measuring…", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = PB.Ink)
                             Text("The drain rate shows up after about 15 minutes on battery. Now ${fmtMa(c.mA)}.", fontSize = 12.sp, color = PB.Muted, lineHeight = 16.sp)

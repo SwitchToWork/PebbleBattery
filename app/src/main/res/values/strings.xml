@@ -12,5 +12,25 @@
     <string name="w_session">Last session</string>
     <string name="w_combo">Battery overview</string>
     <string name="w_bt">Bluetooth devices</string>
+    <string name="w_level_ring_wide">Level ring 2×1</string>
+    <string name="w_level_ring_tiny">Level ring 1×1</string>
+    <string name="w_level_bar_wide">Level bar 2×1</string>
+    <string name="w_level_bar_tiny">Level bar 1×1</string>
+    <string name="w_speed_wide">Charging speed 2×1</string>
+    <string name="w_speed_tiny">Charging speed 1×1</string>
+    <string name="w_temp_tiny">Temperature 1×1</string>
+    <string name="w_health_wide">Health 2×1</string>
+    <string name="w_health_tiny">Health 1×1</string>
+    <string name="w_time_tiny">Time left 1×1</string>
+    <string name="w_screen_wide">Screen time 2×1</string>
+    <string name="w_screen_tiny">Screen time 1×1</string>
+    <string name="w_drain_wide">Drain graph 2×1</string>
+    <string name="w_drain_tiny">Drain graph 1×1</string>
+    <string name="w_session_wide">Last session 2×1</string>
+    <string name="w_session_tiny">Last session 1×1</string>
+    <string name="w_combo_wide">Battery overview 2×1</string>
+    <string name="w_combo_tiny">Battery overview 1×1</string>
+    <string name="w_bt_wide">Bluetooth devices 2×1</string>
+    <string name="w_bt_tiny">Bluetooth devices 1×1</string>
     <string name="w_desc">Follows your Pebble Battery theme</string>
 </resources>

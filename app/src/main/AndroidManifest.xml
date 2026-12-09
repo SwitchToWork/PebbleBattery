@@ -115,5 +115,85 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bluetooth" />
         </receiver>
+        <receiver android:name=".WidgetLevelRingWide" android:exported="false" android:label="@string/w_level_ring_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_level_ring_wide" />
+        </receiver>
+        <receiver android:name=".WidgetLevelRingTiny" android:exported="false" android:label="@string/w_level_ring_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_level_ring_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetLevelBarWide" android:exported="false" android:label="@string/w_level_bar_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_level_bar_wide" />
+        </receiver>
+        <receiver android:name=".WidgetLevelBarTiny" android:exported="false" android:label="@string/w_level_bar_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_level_bar_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetSpeedWide" android:exported="false" android:label="@string/w_speed_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_speed_wide" />
+        </receiver>
+        <receiver android:name=".WidgetSpeedTiny" android:exported="false" android:label="@string/w_speed_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_speed_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetTempTiny" android:exported="false" android:label="@string/w_temp_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_temp_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetHealthWide" android:exported="false" android:label="@string/w_health_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_health_wide" />
+        </receiver>
+        <receiver android:name=".WidgetHealthTiny" android:exported="false" android:label="@string/w_health_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_health_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetTimeLeftTiny" android:exported="false" android:label="@string/w_time_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_time_left_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetScreenWide" android:exported="false" android:label="@string/w_screen_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_screen_wide" />
+        </receiver>
+        <receiver android:name=".WidgetScreenTiny" android:exported="false" android:label="@string/w_screen_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_screen_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetDrainWide" android:exported="false" android:label="@string/w_drain_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_drain_wide" />
+        </receiver>
+        <receiver android:name=".WidgetDrainTiny" android:exported="false" android:label="@string/w_drain_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_drain_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetSessionWide" android:exported="false" android:label="@string/w_session_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_session_wide" />
+        </receiver>
+        <receiver android:name=".WidgetSessionTiny" android:exported="false" android:label="@string/w_session_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_session_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetComboWide" android:exported="false" android:label="@string/w_combo_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_combo_wide" />
+        </receiver>
+        <receiver android:name=".WidgetComboTiny" android:exported="false" android:label="@string/w_combo_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_combo_tiny" />
+        </receiver>
+        <receiver android:name=".WidgetBluetoothWide" android:exported="false" android:label="@string/w_bt_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bluetooth_wide" />
+        </receiver>
+        <receiver android:name=".WidgetBluetoothTiny" android:exported="false" android:label="@string/w_bt_tiny">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_bluetooth_tiny" />
+        </receiver>
     </application>
 </manifest>

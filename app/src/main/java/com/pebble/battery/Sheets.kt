@@ -21,10 +21,26 @@ fun MenuSheet(onDismiss: () -> Unit) {
         Triple(PmIcons.Grid, "Widgets", Page.Widgets), Triple(BIcons.Moon, "Always-on", Page.Aod), Triple(BIcons.Eye, "Overlay", Page.Overlay), Triple(BIcons.Bluetooth, "Bluetooth", Page.Devices),
         Triple(BIcons.LockOpen, "Wakelocks", Page.Wakelocks), Triple(BIcons.Lock, "Backup", Page.Backup), Triple(PmIcons.Gear, "Settings", Page.Settings), Triple(PmIcons.Info, "Updates", Page.Updates),
     )
+    val views = listOf(
+        Triple(BIcons.Battery, "Battery info", Page.BatteryInfo), Triple(XIcons.Trend, "Level", Page.Level), Triple(BIcons.Clock, "Session", Page.Session), Triple(BIcons.Bolt, "Current", Page.Current),
+        Triple(BIcons.Gauge, "Diagnostics", Page.Diagnostics),
+    )
     PebbleSheet(onDismiss) {
         PanelTitle("Menu", "Everything else")
         items.chunked(4).forEach { row ->
-            Tiles { row.forEach { (icon, label, page) -> Tile(icon, label, Modifier.weight(1f), on = update && page == Page.Updates) { Ui.open(page) } } }
+            Tiles {
+                row.forEach { (icon, label, page) -> Tile(icon, label, Modifier.weight(1f), on = update && page == Page.Updates) { Ui.open(page) } }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        SectionLabel("Battery views")
+        Spacer(Modifier.height(10.dp))
+        views.chunked(4).forEach { row ->
+            Tiles {
+                row.forEach { (icon, label, page) -> Tile(icon, label, Modifier.weight(1f)) { Ui.open(page) } }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }

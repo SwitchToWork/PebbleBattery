@@ -78,9 +78,11 @@ fun LineChart(
             drawText(measurer, labels[i], Offset(padL - 6.dp.toPx() - m.size.width, y - m.size.height / 2f), style)
         }
         if (data.isEmpty()) return@Canvas
-        val x0 = data.first().first; val x1 = data.last().first
+        // a reading every second would be 600 points in 300 px and draw a smear: average neighbours down to one point about every 7 dp
+        val shown = Insight.bucket(data, maxOf(3, (w / 7.dp.toPx()).toInt()))
+        val x0 = shown.first().first; val x1 = shown.last().first
         fun xOf(t: Long) = if (x1 == x0) padL + w / 2f else padL + (t - x0).toFloat() / (x1 - x0).toFloat() * w
-        val pts = data.map { Offset(xOf(it.first), yOf(it.second)) }
+        val pts = shown.map { Offset(xOf(it.first), yOf(it.second)) }
         // x labels: four, spread over the width, kept inside the canvas
         if (x1 > x0) for (i in 0..3) {
             val t = x0 + (x1 - x0) * i / 3

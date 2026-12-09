@@ -63,6 +63,14 @@ object Hub {
         private set
     var since: Split by mutableStateOf(Split())       // since the running charge or discharge began (the notification's details)
         private set
+    /** Time, battery points and charge used on battery: since the running discharge began ([rates1], null while charging) and over the last 24 hours. Every rate is made from these. */
+    var rates1: Rates? by mutableStateOf(null)
+        private set
+    var rates24: Rates by mutableStateOf(Rates())
+        private set
+    /** The battery size in mAh the percentages are worked out against (estimated, or the one typed in; 0 when neither is known). */
+    var capUsed: Int by mutableStateOf(0)
+        private set
     var screenLoadMa: Int by mutableStateOf(350)
         private set
     var apps: List<AppShare> by mutableStateOf(emptyList())
@@ -249,8 +257,13 @@ object Hub {
         last24 = UsageMath.split(w, now - DAY, now)
         since = o?.let { UsageMath.split(w, it.start, now) } ?: Split()
         if (c != null) {
-            ttf = if (c.charging) Ttfmath.timeToFull(c.level, capacity(c), c.mA, curve, screenLoadMa) else null
-            drain = if (!c.plugged) DrainEst.estimate(w, now, c.level) else null
+            val cap = capacity(c)
+            capUsed = cap
+            val w24 = RateCalc.window(w, now - DAY, now)
+            val w1 = o?.takeIf { !it.isCharge }?.let { RateCalc.window(w, it.start, now) }
+            rates24 = w24; rates1 = w1
+            ttf = if (c.charging) Ttfmath.timeToFull(c.level, cap, c.mA, curve, screenLoadMa) else null
+            drain = if (!c.plugged) RateCalc.refine(DrainEst.estimate(w, now, c.level), w1, w24, c.level, cap) else null
         }
     }
 

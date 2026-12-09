@@ -36,6 +36,11 @@ sealed interface Page {
     data object Backup : Page
     data object Settings : Page
     data object Updates : Page
+    data object Diagnostics : Page
+    data object BatteryInfo : Page
+    data object Level : Page
+    data object Session : Page
+    data object Current : Page
 }
 
 /** Bottom sheets. */
@@ -59,6 +64,11 @@ object Ui {
     fun openByName(name: String?) {
         when (name) {
             "Updates" -> open(Page.Updates)
+            "Diagnostics" -> open(Page.Diagnostics)
+            "BatteryInfo" -> open(Page.BatteryInfo)
+            "Level" -> open(Page.Level)
+            "Session" -> open(Page.Session)
+            "Current" -> open(Page.Current)
             "History" -> open(Page.History)
             "Reports" -> open(Page.Reports)
             "Alarms" -> open(Page.Alarms)
@@ -84,6 +94,11 @@ private fun PageHost(p: Page, back: () -> Unit) {
         Page.Backup -> BackupPage(back)
         Page.Settings -> SettingsPage(back)
         Page.Updates -> UpdatesPage(back)
+        Page.Diagnostics -> DiagnosticsPage(back)
+        Page.BatteryInfo -> BatteryInfoPage(back)
+        Page.Level -> LevelPage(back)
+        Page.Session -> SessionPage(back)
+        Page.Current -> CurrentPage(back)
     }
 }
 

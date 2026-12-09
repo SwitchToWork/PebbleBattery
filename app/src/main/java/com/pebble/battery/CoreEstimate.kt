@@ -44,6 +44,10 @@ class CurrentCal {
         if (c.twoCell) v *= 2
         return v.roundToInt().coerceIn(-30_000, 30_000)
     }
+    /** In words, for the Diagnostics page: how the phone's current reading is being read. */
+    fun unitText(c: Calib): String = when (c.unitMode) { 1 -> "milli-amps (chosen in Settings)"; 2 -> "micro-amps (chosen in Settings)"; else -> if (isMicro(c)) "micro-amps (learned)" else "milli-amps (learned)" }
+    fun signText(c: Calib): String = when (c.signMode) { 1 -> "as reported (chosen in Settings)"; 2 -> "flipped (chosen in Settings)"; else -> if (isInverted(c)) "flipped (learned)" else "as reported (learned)" }
+    fun votesText(): String = "micro-amp $uaVotes, milli-amp $maVotes; sign normal $normal, flipped $inverted"
     fun state() = "$uaVotes,$maVotes,$normal,$inverted"
     fun restore(s: String) { val p = s.split(',').mapNotNull { it.toIntOrNull() }; if (p.size == 4) { uaVotes = p[0]; maVotes = p[1]; normal = p[2]; inverted = p[3] } }
 }
