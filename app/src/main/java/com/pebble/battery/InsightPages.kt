@@ -70,7 +70,7 @@ private fun Chip(text: String, on: Boolean, onClick: () -> Unit) =
 fun BatteryInfoPage(onBack: () -> Unit) {
     val c = Hub.cur
     val now = c?.t ?: System.currentTimeMillis()
-    val open = Hub.open
+    val open = Hub.liveSession
     val running = open != null && !open.isCharge
     val lastDis = remember(Hub.sessions) { Hub.sessionsOf(KIND_DISCHARGE).lastOrNull() }
     val dis = if (running) open else lastDis
@@ -214,7 +214,7 @@ private fun PartCard(title: String, icon: ImageVector, tint: Color, p: Insight.P
 fun SessionPage(onBack: () -> Unit) {
     val c = Hub.cur
     val now = c?.t ?: System.currentTimeMillis()
-    val open = Hub.open
+    val open = Hub.liveSession
     var tab by remember { mutableIntStateOf(if (open?.isCharge == true) 0 else 1) }       // 0 charging, 1 discharging
     val charge = tab == 0
     val kind = if (charge) KIND_CHARGE else KIND_DISCHARGE
@@ -256,8 +256,6 @@ fun SessionPage(onBack: () -> Unit) {
 }
 
 // =========================================================================================== Electric current
-private fun niceStep(v: Float): Float = when { v <= 100f -> 100f; v <= 500f -> 250f; v <= 1000f -> 500f; v <= 5000f -> 1000f; else -> 2500f }
-
 @Composable
 fun CurrentPage(onBack: () -> Unit) {
     val c = Hub.cur
@@ -268,8 +266,9 @@ fun CurrentPage(onBack: () -> Unit) {
     val spans = longArrayOf(MIN, 10 * MIN, HOUR, 6 * HOUR)
     val from = now - spans[range]
     val inState = c != null && (c.plugged == charge)
-    val pts = remember(Hub.live, Hub.samples, range, tab, c?.t) {
-        val raw = if (range <= 1) Hub.live.filter { it.first >= from } else Hub.samples.filter { it.t >= from }.map { it.t to it.mA.toFloat() }
+    // 1 m and 10 m come from the live readings (one a second while the screen is on, and the saved 5-second points from before); 1 h and 6 h from the saved points and readings
+    val pts = remember(Hub.live, Hub.curSeries, Hub.samples, range, tab, if (range <= 1) c?.t else null) {
+        val raw = if (range <= 1) Hub.live.filter { it.first >= from } else CurrentSeries.merge(Hub.curSeries, Hub.samples, from)
         thin(raw.filter { if (charge) it.second > 0f else it.second < 0f })
     }
     val stats = Insight.currentStats(pts.map { it.second })
@@ -291,13 +290,12 @@ fun CurrentPage(onBack: () -> Unit) {
         }
         Section("Current over time") {
             Segmented(listOf("1m", "10m", "1h", "6h"), range) { range = it }
-            if (pts.size < 2) EmptyNote("Readings appear here as they come in. A minute or ten minutes of live readings needs the screen on.")
+            if (pts.size < 2) EmptyNote("Readings appear here as they come in. They are saved, so the chart is still here when you come back.")
             else {
                 val hi = pts.maxOf { it.second }; val lo = pts.minOf { it.second }
-                val step = niceStep(max(abs(hi), abs(lo)))
-                val yMax = max(step, ceil(max(hi, 0f) / step) * step); val yMin = min(0f, floor(min(lo, 0f) / step) * step)
+                val (yMin, yMax) = CurrentSeries.axis(lo, hi)
                 LineChart(
-                    pts, height = 170.dp, yMin = yMin, yMax = yMax,
+                    pts, height = 170.dp, yMin = yMin, yMax = yMax, xMin = from, xMax = now,
                     yLabel = { if (it == 0f) "0" else String.format(Locale.US, "%,d", it.roundToInt()) },
                     xLabel = { val s = max(0L, (now - it) / 1000); if (s < 120) "${s}s" else if (s < 7200) "${s / 60}m" else "${s / 3600}h" },
                 )

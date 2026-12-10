@@ -21,6 +21,23 @@ object Perms {
         if (!start(ctx, Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)))) start(ctx, Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     }
 
+    /** Xiaomi, Redmi and POCO phones keep a list of apps that may start by themselves, and stop the ones that are not on it. Falls back to the app's settings page. */
+    fun openAutostart(ctx: Context): Boolean {
+        val tries = listOf(
+            Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            Intent("miui.intent.action.OP_AUTO_START").addCategory(Intent.CATEGORY_DEFAULT),
+        )
+        for (i in tries) if (start(ctx, i)) return true
+        openAppSettings(ctx); return false
+    }
+
+    /** The same makers' per-app "battery saver" choice. Falls back to the app's settings page. */
+    fun openMiuiBatterySaver(ctx: Context, label: String): Boolean {
+        val i = Intent().setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity").putExtra("package_name", ctx.packageName).putExtra("package_label", label)
+        if (start(ctx, i)) return true
+        openAppSettings(ctx); return false
+    }
+
     fun openAppSettings(ctx: Context) { start(ctx, Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))) }
 
     fun openNotificationSettings(ctx: Context) {

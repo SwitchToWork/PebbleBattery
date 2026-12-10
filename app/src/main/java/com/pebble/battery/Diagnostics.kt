@@ -74,6 +74,17 @@ private fun windowSection(title: String, r: Rates?, cap: Int): DiagSection {
 private fun buildSections(probe: List<Pair<String, String>>): List<DiagSection> {
     val st = Hub.settings; val raw = Sampler.raw; val d = Hub.drain; val cal = Hub.cal
     val out = ArrayList<DiagSection>()
+    run {
+        val now = System.currentTimeMillis()
+        val cov = Coverage.of(Hub.samples, now - 24 * 3_600_000L, now)
+        val rows = ArrayList<Pair<String, String>>()
+        rows.add("Watched" to "${cov.pct}% (" + fmtDur(cov.watchedMs) + " of " + fmtDur(cov.to - cov.from) + ")")
+        rows.add("Not watched" to if (cov.gaps.isEmpty()) "nothing" else fmtDur(cov.gapMs) + " in " + cov.gaps.size)
+        Coverage.biggest(cov, 8).forEach { rows.add(java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(java.util.Date(it.start)) + " to " + clockText(it.end) to fmtDur(it.ms)) }
+        rows.add("Monitor running now" to if (Hub.running) "yes" else "no")
+        rows.add("Readings stored, last 24 h" to Hub.samples.count { it.t >= now - 24 * 3_600_000L }.toString())
+        out.add(DiagSection("Was the app watching? (a silence of 10 minutes or more is a gap)", rows))
+    }
     if (raw == null) out.add(DiagSection("Reading now", listOf("Status" to "waiting for the first reading")))
     else {
         val sec = (System.currentTimeMillis() - raw.t) / 1000
@@ -104,7 +115,7 @@ private fun buildSections(probe: List<Pair<String, String>>): List<DiagSection> 
         "Estimated from your charges" to if (Hub.health.capMah > 0) thousands(Hub.health.capMah) + " mAh (${Hub.health.confidence.label})" else "not yet",
         "Used for percentages" to if (Hub.capUsed > 0) thousands(Hub.capUsed) + " mAh" else "unknown",
     )))
-    val o = Hub.open
+    val o = Hub.liveSession
     out.add(windowSection(if (o != null && !o.isCharge) "This discharge, since " + clockText(o.start) else "This discharge", Hub.rates1, Hub.capUsed))
     out.add(windowSection("Last 24 hours (unplugged time only)", Hub.rates24, Hub.capUsed))
     out.add(DiagSection("What is shown", listOf(
@@ -113,6 +124,17 @@ private fun buildSections(probe: List<Pair<String, String>>): List<DiagSection> 
         "Average" to (d?.let { f1(it.pctPerH) + "%/h" } ?: "no data"),
         "Time left" to (d?.minLeft?.let { fmtMin(it) } ?: "no estimate"),
         "Active and idle from" to (d?.let { RateCalc.basis(it).ifEmpty { "nothing yet" } } ?: "-"),
+    )))
+    val up = ((System.currentTimeMillis() - WorkStats.since) / 60_000L).coerceAtLeast(1)
+    fun pair(done: Long, skipped: Long) = "$done sent, $skipped left out as unchanged"
+    out.add(DiagSection("What the app itself does (in the $up min since it started)", listOf(
+        "Readings taken" to WorkStats.readings.get().toString() + " (" + f1(WorkStats.readings.get().toDouble() / up) + " a minute)",
+        "Readings stored in the history" to WorkStats.stored.get().toString(),
+        "Battery broadcasts ignored, screen off" to WorkStats.broadcastsSkipped.get().toString(),
+        "Notification updates" to pair(WorkStats.notePosted.get(), WorkStats.noteSkipped.get()),
+        "Widget pictures" to pair(WorkStats.widgetSent.get(), WorkStats.widgetSkipped.get()),
+        "Widgets on the home screen" to Widgets.placedCount().toString() + " kind(s) placed",
+        "Monitor service" to if (Hub.running) "running" else "not running",
     )))
     out.add(DiagSection("Battery files this phone lets apps read", if (probe.isEmpty()) listOf("Files" to "none readable") else probe.map { (k, v) ->
         k to (fileMah(v)?.takeIf { k.endsWith("charge_full") || k.endsWith("charge_full_design") }?.let { "$v (= ${thousands(it)} mAh)" } ?: v)

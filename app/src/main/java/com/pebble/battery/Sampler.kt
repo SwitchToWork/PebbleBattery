@@ -24,12 +24,13 @@ object Sampler {
     /** Set while the Diagnostics page is open: it also reads the phone's averaged current, which is not needed otherwise. */
     @Volatile var wantAvg = false
 
+    private val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
     @Volatile private var sysFails = 0
     private fun sysLong(path: String): Long? = try { java.io.File(path).readText().trim().toLongOrNull() } catch (e: Exception) { null }
 
     /** Reads the current state from the sticky battery broadcast. */
     fun read(ctx: Context, cal: CurrentCal, calib: Calib, designMah: Int = 0): Sample? {
-        val i = ctx.applicationContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
+        val i = ctx.applicationContext.registerReceiver(null, batteryFilter) ?: return null
         return fromIntent(ctx, i, cal, calib, designMah)
     }
 

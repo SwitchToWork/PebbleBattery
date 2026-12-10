@@ -27,6 +27,8 @@ class BootReceiver : BroadcastReceiver() {
 class SampleWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         Hub.init(applicationContext as android.app.Application)
+        // The monitor already took a reading in the last five minutes: nothing to add, so the phone is not kept busy for nothing.
+        if (Hub.running && Hub.cur?.let { System.currentTimeMillis() - it.t < 5 * 60_000L } == true) return Result.success()
         Sampler.read(applicationContext, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
         return Result.success()
     }

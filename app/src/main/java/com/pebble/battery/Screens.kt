@@ -48,15 +48,19 @@ sealed interface Sheet {
     data object Menu : Sheet
     data object NewAlarm : Sheet
     data object Design : Sheet
+    data object CustomColor : Sheet           // the custom accent colour picker
+    data object Background : Sheet            // keep the monitor running (silences found, phone settings to change)
     data class Detail(val s: Session) : Sheet
 }
 
 /** Where the person is. One activity, so one holder is enough; the activity reads it for Back and for notification links. */
 object Ui {
-    var tab by mutableIntStateOf(0)            // 0 Home, 1 Charging, 2 Health, 3 Usage
+    var tab by mutableIntStateOf(0)            // 0 Home, 1 Charging, 2 Health, 3 Usage, 4 History
     var page: Page? by mutableStateOf(null)
     var sheet: Sheet? by mutableStateOf(null)
     var historyTab by mutableIntStateOf(0)     // 0 charges, 1 discharges (the History page starts here)
+    var historyFilter by mutableIntStateOf(History.ALL)          // the History tab: all, charging, discharging
+    var historyRange by mutableIntStateOf(History.EVERYTHING)    // the History tab: 7 days, 30 days, all time
 
     fun open(p: Page) { sheet = null; page = p }
 
@@ -134,6 +138,8 @@ fun Shell() {
         Sheet.Menu -> MenuSheet { Ui.sheet = null }
         Sheet.NewAlarm -> NewAlarmSheet { Ui.sheet = null }
         Sheet.Design -> DesignSheet { Ui.sheet = null }
+        Sheet.CustomColor -> CustomColorSheet { Ui.sheet = null }
+        Sheet.Background -> KeepAliveSheet { Ui.sheet = null }
         is Sheet.Detail -> SessionSheet(sh.s) { Ui.sheet = null; Hub.clearSummary() }
     }
 }
@@ -149,12 +155,15 @@ private fun Tabs() {
                     (slideInHorizontally(tween(260)) { it / 5 * dir } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(200)) { -it / 5 * dir } + fadeOut(tween(120)))
                 },
             ) { t ->
-                when (t) { 0 -> HomeTab(); 1 -> ChargingTab(); 2 -> HealthTab(); else -> UsageTab() }
+                when (t) { 0 -> HomeTab(); 1 -> ChargingTab(); 2 -> HealthTab(); 3 -> UsageTab(); else -> HistoryTab() }
             }
         }
         BottomBar()
     }
 }
+
+/** The five tab buttons are a little narrower than the default 54 dp so that they and the plus button fit on a 360 dp phone. */
+private val NAV_W = 46.dp
 
 @Composable
 private fun BottomBar() {
@@ -162,12 +171,13 @@ private fun BottomBar() {
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).shadow(3.dp, RoundedCornerShape(30.dp)).clip(RoundedCornerShape(30.dp)).background(PB.Card).padding(6.dp),
         horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically,
     ) {
-        NavItem(PmIcons.Home, "Home", Ui.tab == 0) { Ui.tab = 0 }
-        NavItem(BIcons.Charging, "Charging", Ui.tab == 1) { Ui.tab = 1 }
+        NavItem(PmIcons.Home, "Home", Ui.tab == 0, NAV_W) { Ui.tab = 0 }
+        NavItem(BIcons.Charging, "Charging", Ui.tab == 1, NAV_W) { Ui.tab = 1 }
         Box(Modifier.bouncy { Ui.sheet = Sheet.NewAlarm }.size(54.dp, 46.dp).clip(RoundedCornerShape(23.dp)).background(PB.Brand), contentAlignment = Alignment.Center) {
             Icon(BIcons.Plus, "New alarm", Modifier.size(24.dp), PB.OnAccent)
         }
-        NavItem(BIcons.Heart, "Health", Ui.tab == 2) { Ui.tab = 2 }
-        NavItem(BIcons.Bars, "Usage", Ui.tab == 3) { Ui.tab = 3 }
+        NavItem(BIcons.Heart, "Health", Ui.tab == 2, NAV_W) { Ui.tab = 2 }
+        NavItem(BIcons.Bars, "Usage", Ui.tab == 3, NAV_W) { Ui.tab = 3 }
+        NavItem(BIcons.History, "History", Ui.tab == 4, NAV_W) { Ui.tab = 4 }
     }
 }

@@ -1,5 +1,6 @@
 package com.pebble.battery
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -22,6 +23,10 @@ class MonitorService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var lastNote = 0L
     private var lastNoteKey = ""
+    private var lastNoteText = ""
+    private var lastPostAt = 0L
+    private var lastRxKey = ""
+    private var lastRxAt = 0L
 
     private val tick = object : Runnable {
         override fun run() {
@@ -42,7 +47,17 @@ class MonitorService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_BATTERY_CHANGED -> Sampler.fromIntent(ctx, i, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
+                Intent.ACTION_BATTERY_CHANGED -> {
+                    // While charging, phones send this every few seconds. With the screen off one reading per 5 s is plenty unless the level, plug or status moved
+                    // (with it on the one-second loop already reads everything), and every skipped one saves two system calls and two file reads.
+                    val key = "${i.getIntExtra("level", -1)}|${i.getIntExtra("plugged", 0)}|${i.getIntExtra("status", 0)}"
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val on = getSystemService(PowerManager::class.java)?.isInteractive != false
+                    if (!on && key == lastRxKey && now - lastRxAt < 5_000) { WorkStats.broadcastsSkipped.incrementAndGet(); return }
+                    lastRxKey = key; lastRxAt = now
+                    WorkStats.readings.incrementAndGet()
+                    Sampler.fromIntent(ctx, i, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, false) }
+                }
                 Intent.ACTION_SCREEN_ON -> { sample(true); Hub.onScreen(true); startLive() }
                 Intent.ACTION_SCREEN_OFF -> { handler.removeCallbacks(liveLoop); sample(true); Hub.onScreen(false) }
                 Intent.ACTION_POWER_CONNECTED -> { sample(true); Hub.onPower(true) }
@@ -52,6 +67,7 @@ class MonitorService : Service() {
     }
 
     private fun sample(event: Boolean) {
+        WorkStats.readings.incrementAndGet()
         Sampler.read(this, Hub.cal, Hub.settings.calib, Hub.settings.designMah)?.let { Hub.onSample(it, event) }
     }
 
@@ -81,7 +97,15 @@ class MonitorService : Service() {
         val now = System.currentTimeMillis()
         if (s.screen) { if (now - lastNote < 900) return } else if (key == lastNoteKey && now - lastNote < 30_000) return
         lastNoteKey = key; lastNote = now
-        try { getSystemService(NotificationManager::class.java)?.notify(Notifier.ID_ONGOING, Notifier.ongoing(this, s, st)) } catch (e: Exception) { }
+        try {
+            val n = Notifier.ongoing(this, s, st)
+            // Posting is a call into the system and the status bar redraws, so a notification that reads exactly the same as the last one is not posted again.
+            val text = key + "\u0001" + listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT).joinToString("\u0001") { n.extras.getCharSequence(it)?.toString().orEmpty() }
+            if (text == lastNoteText && now - lastPostAt < 30_000) { WorkStats.noteSkipped.incrementAndGet(); return }      // still posted every 30 s, so a notification the person swiped away comes back
+            lastNoteText = text; lastPostAt = now
+            WorkStats.notePosted.incrementAndGet()
+            getSystemService(NotificationManager::class.java)?.notify(Notifier.ID_ONGOING, n)
+        } catch (e: Exception) { }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -90,6 +114,7 @@ class MonitorService : Service() {
         handler.removeCallbacksAndMessages(null)
         try { unregisterReceiver(receiver) } catch (e: Exception) { }
         Hub.onLive = null
+        try { Hub.flushCurrent() } catch (e: Exception) { }
         try { BtBattery.stop(this) } catch (e: Exception) { }
         Hub.markRunning(false)
         super.onDestroy()

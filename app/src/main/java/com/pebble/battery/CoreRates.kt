@@ -11,6 +11,11 @@ const val SRC_NONE = 0       // no charge figure for the window
 const val SRC_COUNTER = 1    // the battery's charge counter
 const val SRC_CURRENT = 2    // the current readings added up over time
 
+/** No phone battery gives or takes more than this, so a reading or a counter jump above it is a glitch (a wrong unit, or the gauge re-learning) and is ignored. */
+const val MAX_PLAUSIBLE_MA = 10_000.0
+/** What a phone draws in deep sleep, in mA: only used when the current readings are added up (no usable charge counter), see [RateCalc.window]. */
+const val SLEEP_MA = 8.0
+
 /**
  * What the battery gave in a window of unplugged time, split by screen on and off: time, battery points (from the level steps) and charge in mAh.
  * Every rate the app shows (the app's cards, the notification, the widgets) comes from here, so two places can never disagree because they looked at
@@ -66,14 +71,18 @@ data class Rates(
 }
 
 object RateCalc {
-    private class Seg(val onFrac: Double, val ms: Long, val lost: Double, val dMah: Double, val ma: Double)
+    private class Seg(val onFrac: Double, val ms: Long, val lost: Double, val dMah: Double, val ma: Double, val awake: Double)
 
     /**
      * Walks the readings between [from] and [to] and adds up unplugged time only (plugged time with [charging] true, and then points and mAh are what went in, not what came out). An interval belongs to the screen state of its first reading
-     * (at most 30 minutes of it counts as screen-on, the rest as off), the same rule [UsageMath.split] uses.
+     * (a stretch longer than seven minutes is a time the monitor was not running; only two minutes of it count as screen-on, see [ScreenGap]), the same rule [UsageMath.split] uses.
      *
      * Charge comes from the battery's charge counter when it moves in small steps. Some phones update it in big steps (a drop of 40 mAh at once would land in whichever
      * interval it happened to fall in), so then the current readings are added up instead: the current in mA times the hours. With neither, only the level steps are known.
+     *
+     * Adding up current has a trap with the screen off: a reading can only be taken while the processor is awake, and awake is when the phone draws the most, so a reading
+     * taken after an hour of deep sleep says nothing about that hour. The readings' own clocks tell how much of the gap the processor really was awake (uptime against
+     * elapsed time), so that part gets the reading and the rest gets [SLEEP_MA]. Readings and counter jumps above [MAX_PLAUSIBLE_MA] are glitches and are left out.
      */
     fun window(samples: List<Sample>, from: Long, to: Long, charging: Boolean = false): Rates {
         val segs = ArrayList<Seg>()
@@ -86,19 +95,22 @@ object RateCalc {
             val dReal = b.real - a.real; val dUp = b.up - a.up
             val span = if (dReal in 0..(dt * 2 + 5 * MIN) && dUp >= 0) dReal else dt
             if (span <= 0) continue
-            val onPart = if (a.screen) min(span, 30 * MIN) else 0L
+            val onPart = ScreenGap.onShare(a.screen, span)
             val lost = (if (charging) max(0, b.level - a.level) else max(0, a.level - b.level)).toDouble()      // points added while charging, used otherwise
             var dMah = Double.NaN
             if (a.uah > 0 && b.uah > 0) {
-                withCounter++
                 val d = (if (charging) b.uah - a.uah else a.uah - b.uah) / 1000.0
-                if (d != 0.0) moved++
-                dMah = max(0.0, d); counterTotal += dMah
+                if (span < 30_000L || Math.abs(d) / (span / HOUR.toDouble()) <= MAX_PLAUSIBLE_MA) {      // (a very short interval can hold one whole step of a coarse counter)
+                    withCounter++
+                    if (d != 0.0) moved++
+                    dMah = max(0.0, d); counterTotal += dMah
+                }
             }
-            val ms = listOf(a.mA, b.mA).filter { if (charging) it > 0 else it < 0 }.map { Math.abs(it.toDouble()) }
+            val ms = listOf(a.mA, b.mA).filter { if (charging) it > 0 else it < 0 }.map { Math.abs(it.toDouble()) }.filter { it <= MAX_PLAUSIBLE_MA }
             val ma = if (ms.isEmpty()) Double.NaN else ms.average()
             if (!ma.isNaN()) anyCurrent = true
-            segs.add(Seg(onPart.toDouble() / span, span, lost, dMah, ma))
+            val awake = if (dReal in 1..(dt * 2 + 5 * MIN) && dUp >= 0) (dUp.toDouble() / dReal).coerceIn(0.0, 1.0) else 1.0
+            segs.add(Seg(onPart.toDouble() / span, span, lost, dMah, ma, awake))
         }
         // pick the charge source for the whole window
         val counterFine = withCounter >= 3 && counterTotal > 0 && moved.toDouble() / withCounter >= 0.4
@@ -115,7 +127,7 @@ object RateCalc {
             onPct += s.lost * f; offPct += s.lost * (1 - f)
             val e = when (src) {
                 SRC_COUNTER -> if (s.dMah.isNaN()) 0.0 else s.dMah
-                SRC_CURRENT -> if (s.ma.isNaN()) 0.0 else s.ma * s.ms / HOUR.toDouble()
+                SRC_CURRENT -> if (s.ma.isNaN()) 0.0 else (if (f > 0.0 || charging) s.ma else s.ma * s.awake + (1 - s.awake) * min(SLEEP_MA, s.ma)) * s.ms / HOUR.toDouble()
                 else -> 0.0
             }
             onMah += e * f; offMah += e * (1 - f)

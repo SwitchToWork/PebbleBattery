@@ -8,6 +8,18 @@ private const val MIN = 60_000L
 private const val HOLD = 5 * MIN            // a mode change shorter than this does not split a session
 private const val MAX_GAP = 20 * MIN        // no readings for this long (service was dead): close the session instead of guessing
 private const val IDLE = 2
+private const val MAX_BRIDGE = 3 * 24 * 60 * MIN     // a silence longer than this ends the discharge even if nothing says the phone was charged
+
+/**
+ * How much of the time between two readings to call screen-on when the first reading had the screen on. While the screen is on the monitor reads every second and
+ * the app stores one at least every five minutes, and a change of the screen is always stored, so a longer stretch after a screen-on reading can only be a time the
+ * monitor was not running (the system stopped it). What the screen did then is not known; two minutes are assumed (the phone had just been used), the rest is off.
+ */
+object ScreenGap {
+    const val LIVE_MAX = 7 * MIN
+    const val ASSUMED = 2 * MIN
+    fun onShare(screenOn: Boolean, span: Long): Long = if (!screenOn || span <= 0) 0L else if (span <= LIVE_MAX) span else ASSUMED
+}
 
 /**
  * Turns a stream of readings into charge and discharge sessions.
@@ -32,7 +44,7 @@ class SessionTracker {
         fun add(s: Sample) {
             val dt = s.t - last.t
             if (dt > 0) {
-                val onPart = if (last.screen) dt else 0L
+                val onPart = ScreenGap.onShare(last.screen, dt)
                 val offPart = dt - onPart
                 onMs += onPart
                 val dReal = s.real - last.real; val dUp = s.up - last.up
@@ -52,6 +64,12 @@ class SessionTracker {
     private var acc: Acc? = null
     private var pendingSince = 0L
     private var pendingFirst: Sample? = null
+
+    /** What the phone is doing at this reading: [KIND_CHARGE], [KIND_DISCHARGE], or 2 for plugged in but not charging. */
+    fun modeNow(s: Sample): Int = modeOf(s)
+
+    /** The first reading of a plug or unplug that is not confirmed yet (it takes five minutes to confirm one), or null when nothing is waiting. */
+    fun pendingStart(): Sample? = pendingFirst
 
     private fun modeOf(s: Sample) = when { s.status == STATUS_CHARGING -> KIND_CHARGE; s.plug == PLUG_NONE -> KIND_DISCHARGE; else -> IDLE }
 
@@ -80,7 +98,12 @@ class SessionTracker {
         val a = acc
         val mode = modeOf(s)
         if (a == null) { open(s, mode); return null }
-        if (s.t - a.last.t > MAX_GAP) { acc = null; clearPending(); val done = finish(a); open(s, mode); return done }
+        if (s.t - a.last.t > MAX_GAP) {
+            // The monitor was not running for a while (the system stopped it overnight, say). A discharge that is still a discharge afterwards carries on: starting a new one
+            // would throw away everything since the unplug and make "since unplug", the rates and the notification start again from the moment the app woke up.
+            if (bridges(a, s, mode)) { clearPending(); a.add(s); return null }
+            acc = null; clearPending(); val done = finish(a); open(s, mode); return done
+        }
         if (mode == a.kind) {
             clearPending(); a.add(s)
             if (a.kind == KIND_CHARGE && s.status == STATUS_FULL) { a.full = true; acc = null; return finish(a) }
@@ -97,6 +120,17 @@ class SessionTracker {
             return done
         }
         return null
+    }
+
+    /**
+     * True when a discharge can carry on over a silence: still unplugged, and nothing says it was charged meanwhile (the level did not go up and neither did the charge
+     * counter). A charge is never carried over a silence: the cable may have been pulled in it.
+     */
+    private fun bridges(a: Acc, s: Sample, mode: Int): Boolean {
+        if (a.kind != KIND_DISCHARGE || mode != KIND_DISCHARGE) return false
+        if (s.t - a.last.t > MAX_BRIDGE || s.level > a.last.level) return false
+        if (s.uah > 0 && a.last.uah > 0 && s.uah - a.last.uah > 30_000L) return false
+        return true
     }
 
     private fun open(s: Sample, mode: Int) { clearPending(); acc = if (mode == IDLE) null else Acc(mode, s) }
@@ -131,5 +165,27 @@ class SessionTracker {
             } catch (e: Exception) { return SessionTracker() }
             return t
         }
+    }
+}
+
+/**
+ * What the phone is doing right now, as a session snapshot. The tracker waits five minutes before it believes a plug or an unplug (a flicker must not split a
+ * session), so for those five minutes its running session is still the old one, and anything that says "since you plugged in" or "since you unplugged" would show
+ * the old session's numbers: the notification kept the discharge figures after the charger went in. Those places use this instead, which starts at the first
+ * reading of the new state and goes back to the running session if the change turns out to be a flicker.
+ */
+object LiveSession {
+    /** [samples] must end with the reading the phone is showing now. Null when plugged in but not charging (nothing is being charged or used). */
+    fun of(tracker: SessionTracker, samples: List<Sample>, cur: Sample?, now: Long): Session? {
+        val run = tracker.running(now)
+        if (cur == null) return run
+        val mode = tracker.modeNow(cur)
+        if (run != null && run.kind == mode) return run
+        if (mode == IDLE) return null
+        val from = tracker.pendingStart()?.t ?: cur.t
+        val scratch = SessionTracker()
+        scratch.bestW = tracker.bestW
+        for (x in samples) if (x.t >= from) scratch.feed(x)
+        return scratch.running(now)
     }
 }

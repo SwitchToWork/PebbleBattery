@@ -42,10 +42,16 @@ object Notifier {
 
     private fun canPost(ctx: Context) = Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    private var openMain: PendingIntent? = null
+
+    /** The ongoing notification is rebuilt every second while the screen is on, and getActivity is a call into the system each time, so the plain "open the app" one is kept. */
     private fun open(ctx: Context, page: String? = null): PendingIntent {
+        if (page == null) openMain?.let { return it }
         val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         if (page != null) i.putExtra("page", page)
-        return PendingIntent.getActivity(ctx, page?.hashCode() ?: 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi = PendingIntent.getActivity(ctx, page?.hashCode() ?: 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        if (page == null) openMain = pi
+        return pi
     }
 
     private fun post(ctx: Context, id: Int, n: Notification) {
@@ -96,7 +102,7 @@ object Notifier {
         val sp = Hub.since
         val screen = "Screen on ${fmtDurS(sp.onMs)} · off ${fmtDurS(sp.offMs)}"
         if (s.plugged) {
-            val o = Hub.open?.takeIf { it.isCharge }
+            val o = Hub.liveSession?.takeIf { it.isCharge }
             return listOfNotNull(
                 power,
                 plugName(s.plug) + if (s.charging) " · " + speedLabel(s.watts, s.plug) else if (s.status == STATUS_FULL) " · Full" else " · not charging",
@@ -123,7 +129,7 @@ object Notifier {
             usage(true),
             usage(false),
             "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
-            "Active ${rateText(d?.onPctPerH, d?.onMa ?: 0)} · Idle ${rateText(d?.offPctPerH, d?.offMa ?: 0)}$tag",
+            "Active ${rateText(d?.onPctPerH, d?.onMa)} · Idle ${rateText(d?.offPctPerH, d?.offMa)}$tag",
             "Active ${leftText(s.level, d?.onPctPerH)} · Idle ${leftText(s.level, d?.offPctPerH)}",
             "Average ${rateText(d?.pctPerH)} · last 24 h",
         )

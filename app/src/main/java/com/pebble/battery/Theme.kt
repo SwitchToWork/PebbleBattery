@@ -78,7 +78,8 @@ fun palFromScheme(cs: ColorScheme, dark: Boolean) = Pal(
 
 fun buildPal(theme: AppTheme, accent: Accent, custom: Long, device: ColorScheme? = null, sysDark: Boolean = false): Pal {
     if (theme == AppTheme.DynamicYou) return if (device != null) palFromScheme(device, sysDark) else buildPal(if (sysDark) AppTheme.Dark else AppTheme.Light, Accent.Blue, custom)
-    val main = if (accent == Accent.Custom) Color(custom) else Color(accent.main)
+    val darkTheme = theme == AppTheme.Dark || theme == AppTheme.Pitch
+    val main = if (accent == Accent.Custom) Color(CoreColor.fit(custom, darkTheme)) else Color(accent.main)       // a custom colour is moved a little if it would hardly show on the cards
     val deep0 = if (accent == Accent.Custom) shade(main, -0.25f) else Color(accent.deep)
     val dark = theme == AppTheme.Dark || theme == AppTheme.Pitch
     fun c(v: Long) = Color(0xFF000000 or v)

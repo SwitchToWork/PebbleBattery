@@ -69,6 +69,9 @@ fun HomeTab() {
         }
         UpdateBanner(onOpen = { Ui.open(Page.Updates) })
         if (grace && !Hub.running && st.setupDone) NoticeCard("Recording is off", "Pebble Battery is not watching the battery right now, so history and alarms are paused.", "Turn on") { Hub.startMonitor() }
+        val now = Hub.cur?.t ?: System.currentTimeMillis()
+        val cov = remember(Hub.samples, now / 60_000L) { Coverage.of(Hub.samples, now - DAY, now) }
+        if (st.setupDone && cov.gapMs >= 30 * 60_000L) NoticeCard("The app was stopped for a while", KeepAlive.summary(cov), "Fix this") { Ui.sheet = Sheet.Background }
         if (st.designMah == 0) NoticeCard("Tell it your battery's size", "The size in mAh is printed in your phone's specs. With it, health and time estimates are in real numbers.", "Enter it") { Ui.sheet = Sheet.Design }
         Hero(c)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -153,7 +156,7 @@ private fun HealthGlance() {
 
 @Composable
 private fun WindowCard() {
-    val open = Hub.open
+    val open = Hub.liveSession
     val unplugged = open != null && !open.isCharge
     val from = if (unplugged) open!!.start else startOfToday()
     // the same live figures the notification shows: worked out every second while the screen is on
@@ -215,7 +218,7 @@ fun ChargingTab() {
 @Composable
 private fun CurrentChartCard(c: Sample?) {
     var mode by remember { mutableIntStateOf(0) }
-    val open = Hub.open
+    val open = Hub.liveSession
     val session = remember(Hub.samples, open?.start, open?.kind) {
         if (open != null && open.isCharge) Hub.samples.filter { it.t >= open.start }.let { w -> val step = max(1, w.size / 200); w.filterIndexed { i, _ -> i % step == 0 || i == w.size - 1 }.map { it.t to it.mA.toFloat() } } else emptyList()
     }
@@ -249,7 +252,7 @@ private fun TimeToFullCard(c: Sample?) {
 @Composable
 private fun ChargeScoreCard() {
     val st = Hub.settings
-    val s = Hub.open?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
+    val s = Hub.liveSession?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
     Section("Charge score") {
         if (s == null || s.score <= 0) EmptyNote("The score appears once a charge has run for a few minutes.")
         else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -373,7 +376,7 @@ fun UsageTab() {
     LaunchedEffect(tick) { Hub.refreshUsageAccess(); Hub.refreshApps() }
     var mode by remember { mutableIntStateOf(0) }
     val now = Hub.cur?.t ?: System.currentTimeMillis()
-    val lastDis = Hub.open?.takeIf { !it.isCharge } ?: Hub.sessionsOf(KIND_DISCHARGE).lastOrNull()
+    val lastDis = Hub.liveSession?.takeIf { !it.isCharge } ?: Hub.sessionsOf(KIND_DISCHARGE).lastOrNull()
     val win = when {
         mode == 0 && lastDis != null -> Win(clockText(lastDis.start) + " to " + clockText(if (lastDis.open) now else lastDis.end), lastDis.start, if (lastDis.open) now + 60_000L else lastDis.end, false)
         mode == 0 -> Win("No discharge recorded yet", now - 6 * HOUR, now + 60_000L, false)

@@ -5,7 +5,7 @@ A native Android app (Kotlin, Jetpack Compose) with the Battery Guru feature set
 
 > **Read this first: this code has never been compiled.**
 > It was written without an Android SDK, so nobody has run Gradle on it, installed it on a phone, or seen it on a screen. The pictures from the prototype step were mockups drawn from the zip's real colour tokens, not screenshots of this app.
-> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (230 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
+> What has been checked: the pure-Kotlin logic in the `Core*.kt` files is compiled and tested on a plain JVM (434 checks, see below), and every file passes a Kotlin syntax check plus a cross-reference script (`tools/xref.py`, `tools/members.py`).
 > Expect a few compile errors on the first build, mostly Compose parameter names or imports. The `Build` workflow in `.github/workflows/build.yml` is meant to be that first compile; read its log and fix what it reports. The core logic and the app's structure should not need to change.
 
 ## What is taken from the zip
@@ -47,11 +47,14 @@ Everything is unlocked. There are no ads and no purchases.
 | Floating overlay | Overlay | `TYPE_APPLICATION_OVERLAY`, not touchable | Needs "Display over other apps" |
 | Bluetooth device battery | Devices | connected devices' reported battery level | Uses a hidden Android call through reflection. Devices that do not report a level show "not reported", and some phones may report none |
 | Wakelock monitor | Wakelocks | parses `dumpsys batterystats` | Needs a one-time grant over ADB (below). Which permission your phone wants was not confirmed on a device |
-| Themes and accents | Settings | the zip's themes and accents | none |
+| Themes and accents, and any custom colour | Settings | the zip's themes and accents | none |
 | **Battery info** page: Last 24 hours or Since unplug, time left (total, active, idle), level as line or bars with a dotted forecast, timeline of screen on, screen off, deep sleep, awake and charging | Menu, Battery views; Home, Quick views | from the stored readings; the forecast follows the current average drain | The forecast is an estimate, drawn faint and dotted so it is not mistaken for readings |
 | **Battery level** page: big chart, pinch to zoom, drag to move, ranges All, 7d, 24h, 6h, 1h, lowest, average, highest | Menu, Battery views | the stored readings of the last 7 days | The average is weighted by time |
 | **Session** page: Charging or Discharging since the last plug or unplug, total, screen-on and screen-off time each with charge used or added and the rate in %/h and mA, deep sleep and held awake, time split | Menu, Battery views; Home | the same figures as the notification | Needs a couple of minutes of data before a rate shows |
-| **Electric current** page: live mA, watts and volts, chart over 1m, 10m, 1h or 6h, average, minimum, maximum | Menu, Battery views; Home | live readings (1 m, 10 m) and stored readings (1 h, 6 h) | Readings jump from second to second; the average is the figure to read |
+| **Electric current** page: live mA, watts and volts, chart over 1m, 10m, 1h or 6h, average, minimum, maximum | Menu, Battery views; Home | a point (the mean of 5 seconds) is saved to a file as it is finished and kept for 6 hours, so the chart is the same after the app is reopened or the system stopped it. The time window is fixed and the scale fits the data (a discharge goes down from 0). Older than the file reaches, the stored readings fill in | Readings jump from second to second; the average is the figure to read. A stretch in which the app was not running has no points, and the line joins across it |
+| **History tab** (the fifth button in the bottom bar): every charge and discharge, newest first, in day groups, in the layout of Battery Guru-style trackers: "Used for 1h 59m" or "Charged for 48m", "-37% • 1,850 mAh", "57% at 07:50 → 30% at 08:49", and a thin bar over the level range. Filters All, Charging, Discharging and 7 days, 30 days, All time. Totals, average drain and how long a full battery lasts, average charging speed, a bar chart per day, charging habits and records. A tap opens the session with its chart, share and CSV | tab 5; the older History page stays in the Menu | `CoreHistory.kt` (tested) groups and adds up the recorded sessions. A **Verified charge** tag means the phone's own charge counter measured the charge from plug-in to unplug (5 minutes and 5 points at least) and the mAh agrees with the points for the battery's size (a third either way). Habits need 3 charges; time at 100% on the charger comes from the stored readings of the last 7 days | The Verified tag says the numbers agree with each other, not that they are exact. A session over midnight is split between the two days by time in the chart |
+| **Keep the monitor running**: how much of the last 24 hours the app was actually watching, the silences it found with times, and the switches to change (Settings, Recording; a card on Home when a silence of 30 minutes or more is found) | Settings (Recording), Home card, Diagnostics ("Was the app watching?") | `CoreCoverage.kt` (tested). A silence is 10 minutes or more without a stored reading. The page opens Android's background-use prompt, and on Xiaomi, Redmi and POCO phones the Autostart and Battery saver pages | The app cannot turn these switches on itself. Which settings page opens was not confirmed on a device; it falls back to the app's settings page |
+| **Custom accent colour**: the last circle in the accent row opens a picker (hue, saturation and brightness bars, a hex box, ten starting colours, a live preview) | Settings, Look | `CoreColor.kt` (tested). A colour that would hardly show against the cards (pale yellow on white, navy on a dark card) is moved a little lighter or darker, and the preview says so | The picker was not seen on a screen |
 | **Quick views** on Home: Battery info, Remaining, Current session, Battery health, Electric current, Active drain, Idle drain | Home, below the level chart | read from the same state as everything else | none |
 | **Diagnostics** | Menu, Battery views | every raw number from the phone next to what the app made of it, and the sum behind each rate; Copy puts it all on the clipboard | The battery files list shows what this phone lets apps read |
 | **In-app updates** | Updates | GitHub Releases of this repo (below) | Only installs if every release is signed with the same key |
@@ -86,9 +89,36 @@ All of it is in `CoreRates.kt`. For a window of time on battery (this discharge 
 
 If a figure still looks wrong, open Menu, Battery views, Diagnostics. It shows the raw reading from the phone, how it was read (micro-amps or milli-amps, sign), the voltage, the charge counter, the battery size used, and the sum behind each rate.
 
+#### When the system stops the app
+
+Some phones stop background apps without telling you (Xiaomi, Redmi and POCO with HyperOS or MIUI do it by default unless Autostart is on and the battery saver says "No restrictions"). While the app is stopped nothing is recorded. When it wakes up:
+
+- A **discharge carries on** if nothing says the phone was charged meanwhile: still unplugged, the level did not go up, the charge counter did not go up, and less than 3 days passed. Before this, a silence of 20 minutes ended the session, so "since unplug", the rates and the notification started again from the moment the app woke up and showed only those few minutes. A charge is never carried over a silence, because the cable may have been pulled in it.
+- The silence counts as screen off and the phone's own clocks split it into deep sleep and awake. Only two minutes after a screen-on reading are assumed to be screen-on (`ScreenGap`), because while the screen is on a reading is stored at least every 5 minutes.
+- The silence is listed in Diagnostics and on the "Keep the monitor running" page, with its start and end.
+
+What the screen did during a silence is not known, so a long silence's screen-on time is an underestimate if the phone was used in it.
+
 ### Notification
 
-The ongoing notification follows Voltly's layout. Collapsed: level, state and time left, then current, power and temperature. Expanded: screen on and screen off time with the percent and mAh each used, deep sleep and held-awake time, the drain rate while active, and the time left when used actively or idle ("measuring…" until there is enough data). The numbers cover the running discharge or charge since it began, and refresh every second while the screen is on. While charging it shows the charger, speed, how much has been added, and the time to full.
+The ongoing notification follows Voltly's layout. Collapsed: level, state and time left, then current, power and temperature. Expanded: screen on and screen off time with the percent and mAh each used, deep sleep and held-awake time, the drain rate while active, and the time left when used actively or idle ("measuring…" until there is enough data). The numbers cover the running discharge or charge since it began, and refresh every second while the screen is on. The session is the one the phone is in *now* (`LiveSession` in `CoreSessions.kt`): the recorder waits 5 minutes before it believes a plug or unplug (a flickering cable would otherwise split sessions), and until now the notification showed the old session's figures for those 5 minutes after plugging in or unplugging. The figures now start again at the moment of the change. While charging it shows the charger, speed, how much has been added, and the time to full.
+
+### Battery use of the app itself
+
+The app is built to cost as little as it can while it keeps monitoring. None of this was measured on a phone; Diagnostics shows counts (readings, notification posts skipped, widget pictures sent or skipped) so you can see what it did.
+
+- With the screen off nothing wakes the phone: readings come from the battery broadcast and an uptime-based timer, so the phone can reach deep sleep.
+- Widgets: the app remembers which of the 31 widgets are on the home screen (re-checked every 10 minutes) instead of asking Android 31 times per refresh, and does not send a picture that is pixel-for-pixel the same as the last one. They refresh about every 10 seconds with the screen on and every 5 minutes with it off.
+- Notification: an update with the same text is not posted again (it is re-posted every 30 seconds so a swiped-away one comes back); the "open the app" intent is built once.
+- Screen off: repeated battery broadcasts within 5 seconds with nothing changed are ignored. The 15-minute backup worker skips its reading when the monitor read less than 5 minutes ago.
+- The overlay does no work when it is off.
+- The current history is appended to a small text file at most every 30 seconds, or when the screen goes off.
+
+### Accuracy
+
+- A reading can only be taken while the processor is awake, which is when the phone draws the most. On phones without a usable charge counter, the screen-off current is therefore weighted by how much of the time the processor was really awake (from the readings' own clocks) and the rest is counted at a sleep current of at most 8 mA. Without this, Idle was overestimated.
+- A current reading above 10 A and a charge-counter jump of more than 10 A over 30 seconds or more are ignored as glitches.
+- Percent figures divide by the battery's size: the one learned from your charges, else the one you typed in, else the one the charge counter implies at the current level. A fresh install has none of the first two, so percent figures can be off until you enter the size (Home asks for it) or have done a large charge.
 
 ### Wakelock permission
 
@@ -130,7 +160,7 @@ If the repo is private, the app cannot read it (it sends no login). Keep it publ
 
 ## Tests
 
-`bash tests/run.sh` compiles the pure `Core*.kt` files with the Kotlin compiler and runs `tests/CoreTest.kt`, `tests/UpdateTest.kt`, `tests/RateTest.kt` and `tests/InsightTest.kt` (version comparison, release parsing, asset choice, checksum, backup crypto, sessions, alarms, health and drain maths, reports; `RateTest` simulates a phone second by second with a known drain and checks the Active, Idle and mAh figures against the truth for a smooth charge counter, a coarse one, and level steps only; `InsightTest` covers the timeline, zoom and pan, forecast bars and the session figures). It needs a Kotlin compiler and a JVM. Nothing in it touches Android or Compose.
+`bash tests/run.sh` compiles the pure `Core*.kt` files with the Kotlin compiler and runs every `tests/*Test.kt`: `CoreTest` (123), `UpdateTest` (23), `RateTest` (40), `InsightTest` (51), `LiveTest` (14, the notification reset), `HistoryTest` (87), `CurrentTest` (40, the saved current history and the chart scale), `GapTest` (31, silences and coverage) and `ColorTest` (25). `tests/bench.sh` times the per-second step on a desktop JVM (not on a phone). The first group covers (version comparison, release parsing, asset choice, checksum, backup crypto, sessions, alarms, health and drain maths, reports; `RateTest` simulates a phone second by second with a known drain and checks the Active, Idle and mAh figures against the truth for a smooth charge counter, a coarse one, and level steps only; `InsightTest` covers the timeline, zoom and pan, forecast bars and the session figures). It needs a Kotlin compiler and a JVM. Nothing in it touches Android or Compose.
 `python3 tools/xref.py` and `python3 tools/members.py` are the heuristic cross-reference checks. They read text, not types, so they print some false positives (they are noted in the script comments) and cannot replace a compile.
 
 ## Permissions the app asks for, and why

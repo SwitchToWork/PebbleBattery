@@ -50,7 +50,7 @@ internal object WidgetSmall {
         else Hub.drain?.minLeft?.let { fmtMin(it) + " left" }
 
     /** The first charge session on record (the running one while plugged in), or null. */
-    private fun chargeSession(): Session? = Hub.open?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
+    private fun chargeSession(): Session? = Hub.liveSession?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
 
     private fun sessionEnd(s: Session, cur: Sample?): Int = if (s.open && cur != null) cur.level else s.endLevel
 

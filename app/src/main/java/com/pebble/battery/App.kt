@@ -42,6 +42,8 @@ object Hub {
     var sessions: List<Session> by mutableStateOf(emptyList())
         private set
     var open: Session? by mutableStateOf(null)
+    /** What the phone is doing now as a session: [open], except for the five minutes after a plug or unplug, when [open] is still the old one (see [LiveSession]). */
+    var liveSession: Session? by mutableStateOf(null)
         private set
     var health: Health by mutableStateOf(Health())
         private set
@@ -60,6 +62,8 @@ object Hub {
     var last24: Split by mutableStateOf(Split())
     /** Current in mA over the last 10 minutes, one point per reading: every second while the screen is on, so the live chart is full the moment it opens. */
     var live: List<Pair<Long, Float>> by mutableStateOf(emptyList())
+    /** Current in mA over the last 6 hours, one point (the mean) per 5 seconds. Kept in a file, so the Electric current chart is the same after the app is reopened. */
+    var curSeries: List<Pair<Long, Float>> by mutableStateOf(emptyList())
         private set
     var since: Split by mutableStateOf(Split())       // since the running charge or discharge began (the notification's details)
         private set
@@ -107,6 +111,9 @@ object Hub {
     private var lastCurve = 0L
     private var lastHeavy = 0L
     private val liveRing = ArrayList<Pair<Long, Float>>()
+    private val curLog = CurrentLog()
+    private val curPending = ArrayList<String>()       // finished points not yet written to the file; guarded by liveRing
+    private var lastCurFlush = 0L
     @Volatile var onLive: ((Sample) -> Unit)? = null
 
     private inline fun safe(block: () -> Unit) { try { block() } catch (e: Exception) { } }
@@ -114,6 +121,7 @@ object Hub {
     fun init(app: Application) {
         if (initialised) return
         initialised = true
+        WorkStats.since = System.currentTimeMillis()
         appRef = app
         _settings = Prefs.read(app)
         Notifier.ensureChannels(app)
@@ -134,6 +142,7 @@ object Hub {
         alarmEngine = AlarmEngine.restore(st.getString("alarm", null))
         bestW = ses.filter { it.isCharge }.maxOfOrNull { it.avgW } ?: 0.0
         alarmLog = Store.loadLog(a)
+        restoreCurrent(Store.loadCurrent(a))
         if (s.size > 60_000) compact(System.currentTimeMillis())
         recompute(null)
     }
@@ -146,6 +155,7 @@ object Hub {
             val cut = s.t - 10 * 60_000L
             while (liveRing.isNotEmpty() && liveRing[0].first < cut) liveRing.removeAt(0)
             live = ArrayList(liveRing)
+            curLog.add(s.t, s.mA.toFloat())?.let { curPending.add(CurrentLog.encode(it)); curSeries = curLog.snapshot() }
         }
         scope.launch { handle(s, event) }
     }
@@ -163,6 +173,7 @@ object Hub {
         if (prev == null || s.t > prev.t) {
             if (due || changed || event) {
                 stored = true
+                WorkStats.stored.incrementAndGet()
                 synchronized(lock) { all.add(s) }
                 Store.appendSample(a, s)
                 tracker.bestW = bestW
@@ -179,8 +190,32 @@ object Hub {
         if (stored || s.t - lastDerived >= (if (s.screen) 900 else 30_000)) recompute(s, heavy = stored || s.t - lastHeavy >= 30_000)
         onLive?.invoke(s)
         safe { Overlay.sync(a) }
-        if ((stored && changed) || s.t - lastWidgets > (if (s.screen) 10_000L else 60_000L)) { lastWidgets = s.t; safe { Widgets.refreshAll(a) } }
+        // Widgets: every 10 s while the screen is on; with it off nobody sees them, so only when something real changed or every 5 minutes (they are redrawn the moment the screen turns on)
+        if ((stored && changed) || s.t - lastWidgets > (if (s.screen) 10_000L else 300_000L)) { lastWidgets = s.t; safe { Widgets.refreshAll(a) } }
+        if (s.t - lastCurFlush >= 30_000 || !s.screen) flushCurrent()
         if (stored && s.t - lastCompact > 6 * 3_600_000L) compact(s.t)
+    }
+
+    /** Puts the saved current history back, next to anything that arrived while the file was being read. */
+    private fun restoreCurrent(saved: List<Pair<Long, Float>>) {
+        val now = System.currentTimeMillis()
+        val kept = synchronized(liveRing) {
+            curLog.load(saved + curLog.snapshot())
+            val snap = curLog.snapshot()
+            val merged = (snap.filter { it.first >= now - 10 * 60_000L } + liveRing).sortedBy { it.first }
+            liveRing.clear()
+            var prev = Long.MIN_VALUE
+            for (p in merged) if (p.first > prev) { liveRing.add(p); prev = p.first }
+            live = ArrayList(liveRing); curSeries = snap
+            snap
+        }
+        Store.rewriteCurrent(appRef, kept)
+    }
+
+    /** Writes the finished current points that are waiting. Called from the worker, and when the service stops. */
+    fun flushCurrent() {
+        val lines = synchronized(liveRing) { if (curPending.isEmpty()) return; val l = ArrayList(curPending); curPending.clear(); l }
+        Store.appendCurrent(appRef, lines); lastCurFlush = System.currentTimeMillis()
     }
 
     private fun onClosed(c: Session) {
@@ -211,6 +246,7 @@ object Hub {
         val c = Compactor.compact(snap, now)
         synchronized(lock) { all = ArrayList(c) }
         Store.rewriteSamples(appRef, c)
+        Store.rewriteCurrent(appRef, synchronized(liveRing) { curLog.snapshot() })
         lastCompact = now
     }
 
@@ -255,12 +291,14 @@ object Hub {
         }
         today = UsageMath.split(w, startOfDay(now), now)
         last24 = UsageMath.split(w, now - DAY, now)
-        since = o?.let { UsageMath.split(w, it.start, now) } ?: Split()
+        val ls = if (c != null) LiveSession.of(tracker, w, c, now) else o
+        liveSession = ls
+        since = ls?.let { UsageMath.split(w, it.start, now) } ?: Split()
         if (c != null) {
             val cap = capacity(c)
             capUsed = cap
             val w24 = RateCalc.window(w, now - DAY, now)
-            val w1 = o?.takeIf { !it.isCharge }?.let { RateCalc.window(w, it.start, now) }
+            val w1 = ls?.takeIf { !it.isCharge }?.let { RateCalc.window(w, it.start, now) }
             rates24 = w24; rates1 = w1
             ttf = if (c.charging) Ttfmath.timeToFull(c.level, cap, c.mA, curve, screenLoadMa) else null
             drain = if (!c.plugged) RateCalc.refine(DrainEst.estimate(w, now, c.level), w1, w24, c.level, cap) else null
@@ -272,7 +310,7 @@ object Hub {
 
     fun onScreen(on: Boolean) {
         scope.launch {
-            if (on) checkOvernight()
+            if (on) { checkOvernight(); lastWidgets = System.currentTimeMillis(); safe { Widgets.refreshAll(appRef) } }
             safe { Aod.onScreen(appRef, on) }
         }
     }

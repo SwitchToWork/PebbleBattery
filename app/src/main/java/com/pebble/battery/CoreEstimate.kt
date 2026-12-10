@@ -123,7 +123,7 @@ object UsageMath {
             val dReal = b.real - a.real; val dUp = b.up - a.up
             val clockOk = dReal in 0..(dt * 2 + 5 * MIN) && dUp >= 0
             val span = if (clockOk) dReal else dt
-            val onPart = if (a.screen) min(span, 30 * MIN) else 0L
+            val onPart = ScreenGap.onShare(a.screen, span)
             val offPart = span - onPart
             on += onPart; off += offPart
             if (clockOk) { val d = (dReal - dUp).coerceIn(0, offPart); deep += d; awake += offPart - d } else awake += offPart

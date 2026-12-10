@@ -141,7 +141,7 @@ object WidgetRender {
             }
             WidgetKind.Drain -> drainChart(c, pen, k, cur, w, h)
             WidgetKind.Session -> {
-                val s = Hub.open?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
+                val s = Hub.liveSession?.takeIf { it.isCharge } ?: Hub.sessionsOf(KIND_CHARGE).lastOrNull()
                 pen.text(c, if (s != null && s.open) "Charging now" else "Last charge", w / 2, 26f, 11f, k.muted, false, Paint.Align.CENTER)
                 if (s == null) pen.text(c, "No charge yet", w / 2, h / 2 + 6f, 14f, k.ink, true, Paint.Align.CENTER, w - 2 * pad)
                 else {

@@ -55,25 +55,62 @@ object Widgets {
 
     private fun component(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) = ComponentName(ctx, providerFor(kind, size))
 
-    /** Redraws every widget the person has placed. Cheap when there are none. */
-    fun refreshAll(ctx: Context) { for (k in WidgetKind.entries) for (z in WidgetSize.entries) if (k.resolve(z) == z) refresh(ctx, k, z) }
+    // Asking the system which of the 31 widgets are on the home screen is 31 calls, so it is done once, then every 10 minutes and whenever one is added or removed.
+    // Without any widget placed, a refresh costs one comparison. The last picture sent for each widget is remembered (as a hash), and an identical picture is not sent
+    // again: every update is a call into the launcher's process, and most refreshes (a figure that did not change) would be the same picture.
+    private val placed = HashSet<String>()
+    @Volatile private var scannedAt = 0L
+    private val sent = HashMap<Int, Int>()
 
-    fun refresh(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) {
+    private fun pairKey(kind: WidgetKind, size: WidgetSize) = kind.name + ":" + kind.resolve(size).name
+
+    /** Called when a widget is added, removed or the launcher asks for an update: the next refresh looks again. */
+    fun invalidate() { scannedAt = 0L }
+
+    fun placedCount(): Int = synchronized(placed) { placed.size }
+
+    fun forget(ids: IntArray) { synchronized(sent) { for (i in ids) sent.remove(i) } }
+
+    private fun scan(ctx: Context) {
+        val mgr = AppWidgetManager.getInstance(ctx)
+        val now = HashSet<String>()
+        for (k in WidgetKind.entries) for (z in WidgetSize.entries) if (k.resolve(z) == z && mgr.getAppWidgetIds(component(ctx, k, z)).isNotEmpty()) now.add(pairKey(k, z))
+        synchronized(placed) { placed.clear(); placed.addAll(now) }
+        scannedAt = android.os.SystemClock.elapsedRealtime()
+    }
+
+    /** Redraws every widget the person has placed. Cheap when there are none. */
+    fun refreshAll(ctx: Context, force: Boolean = false) {
         try {
-            val mgr = AppWidgetManager.getInstance(ctx)
-            val ids = mgr.getAppWidgetIds(component(ctx, kind, size))
-            for (id in ids) update(ctx, mgr, id, kind, size)
+            if (android.os.SystemClock.elapsedRealtime() - scannedAt > 10 * 60_000L) scan(ctx)
+            val mine = synchronized(placed) { HashSet(placed) }
+            if (mine.isEmpty()) return
+            for (k in WidgetKind.entries) for (z in WidgetSize.entries) if (k.resolve(z) == z && pairKey(k, z) in mine) refresh(ctx, k, z, force)
         } catch (e: Exception) { }
     }
 
-    fun update(ctx: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind, size: WidgetSize = WidgetSize.Default) {
+    fun refresh(ctx: Context, kind: WidgetKind, size: WidgetSize = WidgetSize.Default, force: Boolean = false) {
+        try {
+            val mgr = AppWidgetManager.getInstance(ctx)
+            val ids = mgr.getAppWidgetIds(component(ctx, kind, size))
+            for (id in ids) update(ctx, mgr, id, kind, size, force)
+        } catch (e: Exception) { }
+    }
+
+    /** Draws one widget and sends it, unless the picture is the same as the one already there (and [force] is false). */
+    fun update(ctx: Context, mgr: AppWidgetManager, id: Int, kind: WidgetKind, size: WidgetSize = WidgetSize.Default, force: Boolean = false) {
         try {
             val o = mgr.getAppWidgetOptions(id)
             val (dw, dh) = kind.dims(size)
             val w = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, dw).takeIf { it > 0 } ?: dw
             val h = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, dh).takeIf { it > 0 } ?: dh
             val rv = RemoteViews(ctx.packageName, R.layout.widget_image)
-            rv.setImageViewBitmap(R.id.img, WidgetRender.bitmap(ctx, kind, w, h, kind.resolve(size)))
+            val bmp = WidgetRender.bitmap(ctx, kind, w, h, kind.resolve(size))
+            val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            val hash = px.contentHashCode() * 31 + bmp.width
+            synchronized(sent) { if (!force && sent[id] == hash) { WorkStats.widgetSkipped.incrementAndGet(); bmp.recycle(); return }; sent[id] = hash }
+            WorkStats.widgetSent.incrementAndGet()
+            rv.setImageViewBitmap(R.id.img, bmp)
             val open = PendingIntent.getActivity(ctx, kind.ordinal + 100 * kind.resolve(size).ordinal, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             rv.setOnClickPendingIntent(R.id.root, open)
             mgr.updateAppWidget(id, rv)
@@ -88,8 +125,11 @@ object Widgets {
 }
 
 open class BaseWidget(private val kind: WidgetKind, private val size: WidgetSize = WidgetSize.Default) : AppWidgetProvider() {
-    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) { for (id in appWidgetIds) Widgets.update(context, appWidgetManager, id, kind, size) }
-    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) { Widgets.update(context, appWidgetManager, appWidgetId, kind, size) }
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) { Widgets.invalidate(); for (id in appWidgetIds) Widgets.update(context, appWidgetManager, id, kind, size, force = true) }
+    override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) { Widgets.update(context, appWidgetManager, appWidgetId, kind, size, force = true) }
+    override fun onEnabled(context: Context) { Widgets.invalidate() }
+    override fun onDisabled(context: Context) { Widgets.invalidate() }
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) { Widgets.forget(appWidgetIds); Widgets.invalidate() }
 }
 
 class WidgetLevelRing : BaseWidget(WidgetKind.LevelRing)

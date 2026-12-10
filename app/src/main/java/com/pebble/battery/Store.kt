@@ -17,6 +17,20 @@ object Store {
         return out
     }
 
+    /** The points behind the Electric current chart (time in ms, mA), written as they are finished so the chart survives a restart. */
+    fun loadCurrent(c: Context): List<Pair<Long, Float>> {
+        val out = ArrayList<Pair<Long, Float>>()
+        try { f(c, "current.csv").takeIf { it.exists() }?.forEachLine { l -> CurrentLog.decode(l)?.let { out.add(it) } } } catch (e: Exception) { }
+        return out
+    }
+
+    fun appendCurrent(c: Context, lines: List<String>) {
+        if (lines.isEmpty()) return
+        try { f(c, "current.csv").appendText(lines.joinToString("\n", postfix = "\n")) } catch (e: Exception) { }
+    }
+
+    fun rewriteCurrent(c: Context, list: List<Pair<Long, Float>>) = rewrite(f(c, "current.csv")) { w -> list.forEach { w.append(CurrentLog.encode(it)).append('\n') } }
+
     fun appendSample(c: Context, s: Sample) { try { f(c, "samples.csv").appendText(Codec.sampleLine(s) + "\n") } catch (e: Exception) { } }
 
     fun rewriteSamples(c: Context, list: List<Sample>) = rewrite(f(c, "samples.csv")) { w -> list.forEach { w.append(Codec.sampleLine(it)).append('\n') } }
@@ -41,7 +55,7 @@ object Store {
     fun saveLog(c: Context, list: List<AlarmLogEntry>) = rewrite(f(c, "alarmlog.txt")) { w -> list.forEach { w.append("${it.t}\t${it.title.replace('\t', ' ')}\t${it.body.replace('\t', ' ').replace('\n', ' ')}\n") } }
 
     fun clearAll(c: Context) {
-        listOf("samples.csv", "sessions.csv", "alarmlog.txt").forEach { try { f(c, it).delete() } catch (e: Exception) { } }
+        listOf("samples.csv", "sessions.csv", "alarmlog.txt", "current.csv").forEach { try { f(c, it).delete() } catch (e: Exception) { } }
         state(c).edit().clear().apply()
     }
 

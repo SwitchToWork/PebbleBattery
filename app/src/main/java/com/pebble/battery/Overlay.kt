@@ -18,7 +18,7 @@ import android.widget.TextView
 /** A small floating label with the battery, drawn over other apps (TYPE_APPLICATION_OVERLAY). It takes no touches. */
 object Overlay {
     private val main = Handler(Looper.getMainLooper())
-    private var box: LinearLayout? = null
+    @Volatile private var box: LinearLayout? = null
     private var shownWhat = -1
 
     fun canDraw(ctx: Context): Boolean = AndroidSettings.canDrawOverlays(ctx)
@@ -39,6 +39,7 @@ object Overlay {
 
     /** Adds, updates or removes the label to match the settings. Safe to call from any thread, as often as readings arrive. */
     fun sync(ctx: Context) {
+        if (box == null && !Hub.settings.overlayOn) return      // nothing shown and nothing to show: no need to wake the main thread every second
         val app = ctx.applicationContext
         main.post {
             try {

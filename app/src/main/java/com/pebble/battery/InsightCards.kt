@@ -34,7 +34,7 @@ fun MoreHomeCards() {
     val c = Hub.cur
     if (c == null) return
     val d = Hub.drain
-    val open = Hub.open
+    val open = Hub.liveSession
     val running = open != null && !open.isCharge
     val unplugged = !c.plugged
     val left = Insight.left(c.level, if (unplugged) d else null)

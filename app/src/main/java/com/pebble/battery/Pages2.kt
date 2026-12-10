@@ -280,7 +280,7 @@ fun SettingsPage(onBack: () -> Unit) {
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            if (st.theme != AppTheme.DynamicYou) { SectionLabel("Accent colour"); AccentRow(st) { a -> Hub.update { it.copy(accent = a) } } }
+            if (st.theme != AppTheme.DynamicYou) { SectionLabel("Accent colour"); AccentRow(st, onCustom = { Ui.sheet = Sheet.CustomColor }) { a -> Hub.update { it.copy(accent = a) } } }
             PanelGroup {
                 PanelToggle("Soft glow", "A gentle accent glow behind raised buttons.", st.glow, BIcons.Sun) { v -> Hub.update { it.copy(glow = v) } }
                 PanelToggle("Smooth motion", "Springy taps and slides. Turn off for plain, quick changes.", st.smooth, BIcons.Gauge) { v -> Hub.update { it.copy(smooth = v) } }
@@ -303,6 +303,7 @@ fun SettingsPage(onBack: () -> Unit) {
                 }
                 PanelToggle("Keep recording", "A small notification shows while it runs, so Android does not stop it.", Hub.running, BIcons.Play) { v -> if (v) Hub.startMonitor() else Hub.stopMonitor() }
                 PanelRow("Battery optimisation", BIcons.Battery, if (exempt) "Unrestricted" else "Restricted: Android may pause recording", subLines = 2, trailing = { Chev() }, onClick = { Perms.requestBatteryExempt(ctx) })
+                PanelRow("Keep the monitor running", BIcons.Bolt, "Holes in the history, and the phone settings that cause them", subLines = 2, trailing = { Chev() }, onClick = { Ui.sheet = Sheet.Background })
                 PanelRow("Notifications", BIcons.Bell, if (notif) "Allowed" else "Off: alarms cannot show", subLines = 1, trailing = { Chev() }, onClick = { Perms.openNotificationSettings(ctx) })
                 PanelRow("Usage access", BIcons.Bars, if (usage) "Allowed" else "Off: no per-app estimate", subLines = 1, trailing = { Chev() }, onClick = { UsageReader.openSettings(ctx) })
             }

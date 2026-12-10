@@ -47,6 +47,29 @@ private fun sim(cap: Double, startPct: Double, step: Double, current: Boolean, p
     return Run(out, on, off, onMs, offMs)
 }
 
+/**
+ * A phone without a usable charge counter, off the whole time: it sleeps drawing [sleepMa] and wakes for 15 s in every 300 s drawing [wakeMa]. A reading can only
+ * be taken while the processor is awake, so every reading shows [wakeMa] and the uptime clock only moves during the wake-ups. The true average is what the
+ * battery really lost.
+ */
+private fun simWake(cap: Double, startPct: Double, hours: Int, sleepMa: Double, wakeMa: Double, seed: Int = 3): Run {
+    val rnd = Random(seed)
+    var q = cap * startPct / 100.0
+    var up = 9_000_000L
+    val out = ArrayList<Sample>()
+    var offMah = 0.0
+    val total = hours * 3600
+    for (sec in 0..total) {
+        val burst = sec % 300 < 15
+        val i = if (burst) wakeMa else sleepMa
+        if (sec % 300 == 0 || sec == total) out.add(Sample(T0 + sec * 1000L, (100.0 * q / cap).roundToInt(), -(wakeMa + rnd.nextDouble(-20.0, 20.0)).roundToInt(), 3900, 310, PLUG_NONE, 0L, false, up, 9_000_000L + sec * 1000L, STATUS_DISCHARGING))
+        if (sec == total) break
+        q -= i / 3600.0; offMah += i / 3600.0
+        if (burst) up += 1000
+    }
+    return Run(out, 0.0, offMah, 0L, total * 1000L)
+}
+
 fun main() {
     val cap = 5000
     val plan = listOf(false to 30, true to 25, false to 30, true to 20)          // off, on, off, on
@@ -73,7 +96,7 @@ fun main() {
         val w = RateCalc.window(c.samples, T0, c.samples.last().t)
         check("coarse counter: falls back to current", w.src == SRC_CURRENT, "${w.src}")
         within("coarse counter: screen-on rate", w.rate(true, cap), trueOn, 0.08)
-        within("coarse counter: screen-off rate", w.rate(false, cap), trueOff, 0.25)
+        // (the screen-off figure for this case is checked below with a phone whose readings are taken the way a real phone's are: only while awake)
     }
     // ---------------------------------------------------------------- no counter and no current: only the level steps are left
     run {
@@ -144,6 +167,34 @@ fun main() {
         near2("session example: about 392 mA", sess.ma(true, 5096).toDouble(), 392.0, 1.0)
     }
 
+    // ---------------------------------------------------------------- no counter, readings only taken while awake (the screen-off trap)
+    run {
+        val capW = 5000
+        val wk = simWake(capW.toDouble(), 80.0, 8, 12.0, 220.0)
+        val trueMa = wk.offMah / (wk.offMs / H)
+        val w = RateCalc.window(wk.samples, T0, wk.samples.last().t)
+        check("wake-biased: the current readings are what is added up", w.src == SRC_CURRENT, "${w.src}")
+        val ma = w.ma(false, capW).toDouble()
+        println("wake-biased phone: truth %.1f mA, shown %d mA (every reading says 220 mA)".format(trueMa, ma.toInt()))
+        within("wake-biased: screen-off current is close to the truth, not to what the readings say", ma, trueMa, 0.25)
+        check("wake-biased: far below the 220 mA the readings show", ma < 60.0, "$ma")
+        within("wake-biased: screen-off %/h", w.rate(false, capW), trueMa / capW * 100, 0.25)
+        // a processor that never sleeps keeps the readings as they are
+        val busy = wk.samples.mapIndexed { i, s -> s.copy(up = 9_000_000L + (s.real - 9_000_000L)) }
+        within("awake all the time: the readings count in full", RateCalc.window(busy, T0, busy.last().t).ma(false, capW).toDouble(), 220.0, 0.05)
+    }
+    // ---------------------------------------------------------------- glitches: a jump no battery could make, a reading in the wrong unit
+    run {
+        val g = ArrayList<Sample>()
+        for (m in 0..20) g.add(Sample(T0 + m * 60_000L, 80, -300, 3900, 300, PLUG_NONE, 4_000_000L - m * 5_000L, true, 1_000_000L + m * 60_000L, 5_000_000L + m * 60_000L, STATUS_DISCHARGING))
+        val clean = RateCalc.window(g, T0, g.last().t)
+        val jumped = g.mapIndexed { i, s -> if (i >= 10) s.copy(uah = s.uah - 400_000L) else s }          // the gauge re-learns: 400 mAh gone in one minute
+        val wj = RateCalc.window(jumped, T0, jumped.last().t)
+        within("a counter jump no battery could make is ignored (that one minute counts as unknown, the rest is untouched)", wj.onMah, clean.onMah - 5.0, 0.001)
+        val loud = g.mapIndexed { i, s -> if (i == 7) s.copy(mA = -900_000, uah = 0L) else s.copy(uah = 0L) }   // one reading in micro-amps by mistake, no counter
+        val wl = RateCalc.window(loud, T0, loud.last().t)
+        check("a reading above what a phone can draw is ignored", wl.src == SRC_CURRENT && wl.onMah < 150.0, "${wl.onMah}")
+    }
     println("\n$count checks, $fails failed")
     if (fails > 0) System.exit(1)
 }

@@ -90,11 +90,22 @@ fun ThemeTile(th: AppTheme, s: Settings, modifier: Modifier, onClick: () -> Unit
 
 
 @Composable
-fun AccentRow(s: Settings, onPick: (Accent) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+fun AccentRow(s: Settings, onCustom: (() -> Unit)? = null, onPick: (Accent) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
     Accent.entries.filter { it != Accent.Custom }.forEach { a ->
         val ring by animateColorAsState(if (s.accent == a) PB.Ink else Color.Transparent, tween(250), label = "ring")
         Box(Modifier.size(42.dp).border(2.5.dp, ring, CircleShape).padding(4.dp).clip(CircleShape).background(Color(a.main)).bouncy { onPick(a) }, contentAlignment = Alignment.Center) {
             if (s.accent == a) Icon(PmIcons.Check, a.label, Modifier.size(18.dp), Color.White)
+        }
+    }
+    if (onCustom != null) {
+        // the last circle opens the colour picker: a colour wheel until a custom colour is in use, then that colour
+        val on = s.accent == Accent.Custom
+        val ring by animateColorAsState(if (on) PB.Ink else Color.Transparent, tween(250), label = "ringCustom")
+        val fill = if (on) Modifier.background(Color(s.customAccent)) else Modifier.background(
+            androidx.compose.ui.graphics.Brush.sweepGradient(listOf(Color(0xFFE53935), Color(0xFFFDD835), Color(0xFF43A047), Color(0xFF00ACC1), Color(0xFF1E88E5), Color(0xFF8E24AA), Color(0xFFE53935))),
+        )
+        Box(Modifier.size(42.dp).border(2.5.dp, ring, CircleShape).padding(4.dp).clip(CircleShape).then(fill).bouncy { onCustom() }, contentAlignment = Alignment.Center) {
+            Icon(if (on) PmIcons.Check else BIcons.Plus, "Custom colour", Modifier.size(18.dp), Color.White)
         }
     }
 }
@@ -121,11 +132,11 @@ fun Ring(progress: Float, size: androidx.compose.ui.unit.Dp, label: String, stro
 
 
 @Composable
-fun NavItem(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, onClick: () -> Unit) {
+fun NavItem(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, on: Boolean, width: androidx.compose.ui.unit.Dp = 54.dp, onClick: () -> Unit) {
     val bg by animateColorAsState(if (on) PB.Soft else Color.Transparent, tween(220), label = "navBg")
     val tint by animateColorAsState(if (on) PB.Blue else PB.Muted, tween(220), label = "navTint")
     val pop by animateFloatAsState(if (on) 1.14f else 1f, spring(dampingRatio = 0.4f, stiffness = 400f), label = "navPop")
-    Box(Modifier.bouncy(onClick = onClick).size(width = 54.dp, height = 46.dp).clip(RoundedCornerShape(23.dp)).background(bg), contentAlignment = Alignment.Center) {
+    Box(Modifier.bouncy(onClick = onClick).size(width = width, height = 46.dp).clip(RoundedCornerShape(23.dp)).background(bg), contentAlignment = Alignment.Center) {
         Icon(icon, desc, Modifier.size(24.dp).scale(pop), tint)
     }
 }

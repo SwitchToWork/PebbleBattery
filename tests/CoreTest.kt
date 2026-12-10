@@ -98,7 +98,11 @@ fun main() {
         val tr = SessionTracker(); var closed: Session? = null
         for (i in 0..5) tr.feed(sm(T0 + i * MIN, 60 - i))
         tr.feed(sm(T0 + 60 * MIN, 50))?.let { closed = it }
-        check("a 55 minute gap closes the session instead of guessing", closed != null && closed!!.endLevel == 55 && tr.running(T0 + 60 * MIN)?.startLevel == 50, "$closed")
+        check("a 55 minute gap does not end a discharge that is still a discharge", closed == null && tr.running(T0 + 60 * MIN)?.startLevel == 60 && tr.running(T0 + 60 * MIN)?.endLevel == 50, "$closed")
+        val tr2 = SessionTracker(); var closed2: Session? = null
+        for (i in 0..5) tr2.feed(sm(T0 + i * MIN, 60 - i))
+        tr2.feed(sm(T0 + 60 * MIN, 70))?.let { closed2 = it }
+        check("a gap after which the level is higher ends the session", closed2 != null && closed2!!.endLevel == 55 && tr2.running(T0 + 60 * MIN)?.startLevel == 70, "$closed2")
     }
 
     // ---------------------------------------------------------------- alarms
@@ -263,8 +267,8 @@ fun main() {
     run {
         // the notification details: percent and time lost with the screen on and off since a start time
         fun smp(t: Long, lvl: Int, screen: Boolean, up: Long, real: Long) = Sample(t, lvl, -500, 3800, 300, PLUG_NONE, 0, screen, up, real, STATUS_DISCHARGING)
-        val sp = UsageMath.split(listOf(smp(0, 50, true, 0, 0), smp(10 * MIN, 48, false, 10 * MIN, 10 * MIN), smp(40 * MIN, 47, false, 15 * MIN, 40 * MIN)), 0, 40 * MIN)
-        check("split: time on and off", sp.onMs == 10 * MIN && sp.offMs == 30 * MIN && sp.deepMs == 25 * MIN && sp.awakeMs == 5 * MIN)
+        val sp = UsageMath.split(listOf(smp(0, 50, true, 0, 0), smp(5 * MIN, 48, false, 5 * MIN, 5 * MIN), smp(40 * MIN, 47, false, 10 * MIN, 40 * MIN)), 0, 40 * MIN)
+        check("split: time on and off", sp.onMs == 5 * MIN && sp.offMs == 35 * MIN && sp.deepMs == 30 * MIN && sp.awakeMs == 5 * MIN, "${sp.onMs} ${sp.offMs} ${sp.deepMs} ${sp.awakeMs}")
         check("split: percent lost on and off", Math.abs(sp.onPct - 2.0) < 1e-9 && Math.abs(sp.offPct - 1.0) < 1e-9)
         val none = UsageMath.split(emptyList(), 0, 1000)
         check("split: nothing is zero", none.onMs == 0L && none.onPct == 0.0 && none.offPct == 0.0)

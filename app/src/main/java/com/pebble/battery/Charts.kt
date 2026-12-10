@@ -58,6 +58,7 @@ fun LineChart(
     points: List<Pair<Long, Float>>, modifier: Modifier = Modifier, height: Dp = 160.dp,
     yMin: Float = 0f, yMax: Float = 100f, yLabel: (Float) -> String = { it.toInt().toString() }, xLabel: (Long) -> String = { "" },
     color: Color = PB.Blue, fill: Boolean = true, markLast: Boolean = true,
+    xMin: Long? = null, xMax: Long? = null,           // a fixed time window: the line fills in from the right instead of stretching the points it has over the whole width
 ) {
     val measurer = rememberTextMeasurer()
     val hair = PB.Hairline; val card = PB.Card
@@ -80,7 +81,7 @@ fun LineChart(
         if (data.isEmpty()) return@Canvas
         // a reading every second would be 600 points in 300 px and draw a smear: average neighbours down to one point about every 7 dp
         val shown = Insight.bucket(data, maxOf(3, (w / 7.dp.toPx()).toInt()))
-        val x0 = shown.first().first; val x1 = shown.last().first
+        val x0 = xMin ?: shown.first().first; val x1 = xMax ?: shown.last().first
         fun xOf(t: Long) = if (x1 == x0) padL + w / 2f else padL + (t - x0).toFloat() / (x1 - x0).toFloat() * w
         val pts = shown.map { Offset(xOf(it.first), yOf(it.second)) }
         // x labels: four, spread over the width, kept inside the canvas
