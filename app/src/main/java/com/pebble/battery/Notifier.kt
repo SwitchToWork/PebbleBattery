@@ -129,7 +129,7 @@ object Notifier {
             usage(true),
             usage(false),
             "Deep sleep ${fmtDurS(sp.deepMs)} · Held awake ${fmtDurS(sp.awakeMs)}",
-            "Active ${rateText(d?.onPctPerH, d?.onMa)} · Idle ${rateText(d?.offPctPerH, d?.offMa)}$tag",
+            "Active ${rateText(d?.onPctPerH, d?.onMa ?: 0)} · Idle ${rateText(d?.offPctPerH, d?.offMa ?: 0)}$tag",
             "Active ${leftText(s.level, d?.onPctPerH)} · Idle ${leftText(s.level, d?.offPctPerH)}",
             "Average ${rateText(d?.pctPerH)} · last 24 h",
         )

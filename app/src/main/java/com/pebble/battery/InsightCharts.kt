@@ -40,7 +40,9 @@ import kotlin.math.max
 
 private fun axisText(t: Long, spanMs: Long) = if (spanMs > 36 * 3_600_000L) dayText(t) else clockText(t)
 
-private val AxisStyle get() = TextStyle(fontSize = 10.sp, color = PB.Muted, fontFeatureSettings = "pnum")
+/* PB.Muted is a @Composable getter, so the style must be built inside composition, not in a property getter. */
+@Composable
+private fun axisStyle() = TextStyle(fontSize = 10.sp, color = PB.Muted, fontFeatureSettings = "pnum")
 
 /**
  * The level as bars from [from] to [to]. Bars with `projected` set (after now) are drawn faint: they follow the current drain rate down to 0.
@@ -48,7 +50,7 @@ private val AxisStyle get() = TextStyle(fontSize = 10.sp, color = PB.Muted, font
 @Composable
 fun LevelBars(bars: List<Insight.LevelBar>, from: Long, to: Long, modifier: Modifier = Modifier, height: Dp = 170.dp, color: Color = PB.Blue) {
     val tm = rememberTextMeasurer()
-    val hair = PB.Hairline; val style = AxisStyle
+    val hair = PB.Hairline; val style = axisStyle()
     Canvas(modifier.fillMaxWidth().height(height)) {
         val left = 36.dp.toPx(); val right = 6.dp.toPx(); val top = 8.dp.toPx(); val bottom = 20.dp.toPx()
         val w = size.width - left - right; val h = size.height - top - bottom
@@ -94,7 +96,7 @@ fun LevelLine(
     projection: Pair<Long, Float>? = null, color: Color = PB.Blue,
 ) {
     val tm = rememberTextMeasurer()
-    val hair = PB.Hairline; val card = PB.Card; val style = AxisStyle
+    val hair = PB.Hairline; val card = PB.Card; val style = axisStyle()
     Canvas(modifier.fillMaxWidth().height(height)) {
         val left = 36.dp.toPx(); val right = 10.dp.toPx(); val top = 8.dp.toPx(); val bottom = 20.dp.toPx()
         val w = size.width - left - right; val h = size.height - top - bottom
@@ -143,7 +145,7 @@ fun ZoomLevelChart(
     modifier: Modifier = Modifier, height: Dp = 260.dp, color: Color = PB.Blue,
 ) {
     val tm = rememberTextMeasurer()
-    val hair = PB.Hairline; val card = PB.Card; val style = AxisStyle
+    val hair = PB.Hairline; val card = PB.Card; val style = axisStyle()
     val current by rememberUpdatedState(view)
     val push by rememberUpdatedState(onView)
     Canvas(
