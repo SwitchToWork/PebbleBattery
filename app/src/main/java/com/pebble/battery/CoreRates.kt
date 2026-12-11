@@ -16,20 +16,32 @@ const val MAX_PLAUSIBLE_MA = 10_000.0
 /** What a phone draws in deep sleep, in mA: only used when the current readings are added up (no usable charge counter), see [RateCalc.window]. */
 const val SLEEP_MA = 8.0
 
+/** A rate needs at least this many readings that carried information (a counter update, a level step, a current reading) after the first one, see [Rates.basis]. */
+const val MIN_TICKS = 2
+private const val UNKNOWN_TICKS = 99
+
 /**
  * What the battery gave in a window of unplugged time, split by screen on and off: time, battery points (from the level steps) and charge in mAh.
  * Every rate the app shows (the app's cards, the notification, the widgets) comes from here, so two places can never disagree because they looked at
  * different data. Build one with [RateCalc.window].
+ *
+ * The totals ([onMs], [onMah], ...) cover the whole window, so the times keep ticking and "21m 52s, -2.8%" is what happened. The *rates* are not total over time, though:
+ * a charge counter that updates every 30 s, or a level that moves in 1% steps, holds its value between updates while the clock keeps running, so a rate worked out
+ * to "now" slides down second by second until the next update (that was the Active figure that fell every second). The rates therefore come from [basis]: the same
+ * window cut to start and end at an update, so time and charge always cover the same stretch. [basis] is null for a hand-built value, which then counts as its own basis.
  */
 data class Rates(
     val onMs: Long = 0, val offMs: Long = 0,
     val onPct: Double = 0.0, val offPct: Double = 0.0,
     val onMah: Double = 0.0, val offMah: Double = 0.0,
     val src: Int = SRC_NONE,
+    val basis: Rates? = null,
+    val onTicks: Int = UNKNOWN_TICKS, val offTicks: Int = UNKNOWN_TICKS,
 ) {
     val spanMs get() = onMs + offMs
     fun ms(on: Boolean) = if (on) onMs else offMs
     fun mah(on: Boolean) = if (on) onMah else offMah
+    private val b get() = basis ?: this
 
     /** Battery points used while the screen was on or off. Charge divided by the battery's size when both are known (it has no 1% steps), the level steps otherwise. */
     fun pct(on: Boolean, capMah: Int): Double {
@@ -37,10 +49,16 @@ data class Rates(
         return if (src != SRC_NONE && capMah > 0 && e > 0) e * 100.0 / capMah else if (on) onPct else offPct
     }
 
-    /** Percent per hour, or null while there is too little to say: 2 minutes of screen-on or 10 minutes of screen-off with a charge figure, 10 minutes and at least one step otherwise. */
-    fun rate(on: Boolean, capMah: Int): Double? {
+    /**
+     * Percent per hour, or null while there is too little to say: with a charge figure 2 minutes of screen-on or 10 minutes of screen-off and at least [MIN_TICKS] updates in them,
+     * with only level steps 10 minutes and [MIN_TICKS] steps. Measured over [basis], so it only changes when something new was measured.
+     */
+    fun rate(on: Boolean, capMah: Int): Double? = b.rateHere(on, capMah)
+
+    private fun rateHere(on: Boolean, capMah: Int): Double? {
         val ms = ms(on)
         if (ms <= 0) return null
+        if ((if (on) onTicks else offTicks) < MIN_TICKS) return null
         val h = ms / HOUR.toDouble()
         val e = mah(on)
         val steps = if (on) onPct else offPct
@@ -52,7 +70,9 @@ data class Rates(
     }
 
     /** The same rate as an average current in mA, 0 when unknown. */
-    fun ma(on: Boolean, capMah: Int): Int {
+    fun ma(on: Boolean, capMah: Int): Int = b.maHere(on, capMah)
+
+    private fun maHere(on: Boolean, capMah: Int): Int {
         val ms = ms(on); if (ms < 2 * MIN) return 0
         val h = ms / HOUR.toDouble(); val e = mah(on)
         return when {
@@ -62,9 +82,12 @@ data class Rates(
         }
     }
 
-    /** Percent per hour over the whole window (screen on and off together), null for less than 20 minutes. */
-    fun average(capMah: Int): Double? {
+    /** Percent per hour over the whole window (screen on and off together), null for less than 20 minutes. Measured over [basis] like the other rates. */
+    fun average(capMah: Int): Double? = b.averageHere(capMah)
+
+    private fun averageHere(capMah: Int): Double? {
         if (spanMs < 20 * MIN) return null
+        if (onTicks + offTicks < MIN_TICKS) return null
         val p = pct(true, capMah) + pct(false, capMah)
         return if (p > 0) p / (spanMs / HOUR.toDouble()) else null
     }
@@ -79,12 +102,18 @@ object RateCalc {
      *
      * Charge comes from the battery's charge counter when it moves in small steps. Some phones update it in big steps (a drop of 40 mAh at once would land in whichever
      * interval it happened to fall in), so then the current readings are added up instead: the current in mA times the hours. With neither, only the level steps are known.
+     * [fine] are the saved short-interval current points (time, signed mA: see [CurrentLog]); a screen-on interval they cover is added up from them instead of from the two
+     * readings at its ends, which are far apart and say little about a load that jumps around.
      *
      * Adding up current has a trap with the screen off: a reading can only be taken while the processor is awake, and awake is when the phone draws the most, so a reading
      * taken after an hour of deep sleep says nothing about that hour. The readings' own clocks tell how much of the gap the processor really was awake (uptime against
      * elapsed time), so that part gets the reading and the rest gets [SLEEP_MA]. Readings and counter jumps above [MAX_PLAUSIBLE_MA] are glitches and are left out.
+     *
+     * The result has the totals of the whole window and, in [Rates.basis], the same window cut to what the figures can support. A counter or a level only changes now and then, but time runs
+     * all the time, so charge divided by time up to "now" falls every second between two updates. The basis starts after the first update and ends at the last one, so both
+     * sides of a rate cover the same stretch (the same thing a fuel gauge does when it measures between two edges). Readings with no current in a window made of current are left out of both sides.
      */
-    fun window(samples: List<Sample>, from: Long, to: Long, charging: Boolean = false): Rates {
+    fun window(samples: List<Sample>, from: Long, to: Long, charging: Boolean = false, fine: List<Pair<Long, Float>>? = null): Rates {
         val segs = ArrayList<Seg>()
         var withCounter = 0; var moved = 0; var counterTotal = 0.0; var anyCurrent = false
         for (i in 1 until samples.size) {
@@ -106,8 +135,9 @@ object RateCalc {
                     dMah = max(0.0, d); counterTotal += dMah
                 }
             }
-            val ms = listOf(a.mA, b.mA).filter { if (charging) it > 0 else it < 0 }.map { Math.abs(it.toDouble()) }.filter { it <= MAX_PLAUSIBLE_MA }
-            val ma = if (ms.isEmpty()) Double.NaN else ms.average()
+            val ends = listOf(a.mA, b.mA).filter { if (charging) it > 0 else it < 0 }.map { Math.abs(it.toDouble()) }.filter { it <= MAX_PLAUSIBLE_MA }
+            val finer = if (!charging && fine != null && onPart > 0) fineMean(fine, a.t, b.t) else Double.NaN
+            val ma = if (!finer.isNaN()) finer else if (ends.isEmpty()) Double.NaN else ends.average()
             if (!ma.isNaN()) anyCurrent = true
             val awake = if (dReal in 1..(dt * 2 + 5 * MIN) && dUp >= 0) (dUp.toDouble() / dReal).coerceIn(0.0, 1.0) else 1.0
             segs.add(Seg(onPart.toDouble() / span, span, lost, dMah, ma, awake))
@@ -120,8 +150,27 @@ object RateCalc {
             withCounter > 0 && counterTotal > 0 -> SRC_COUNTER
             else -> SRC_NONE
         }
+        // the part the rates are measured over
+        val kept: List<Seg> = when (src) {
+            SRC_COUNTER -> between(segs) { !it.dMah.isNaN() && it.dMah > 0 }.filter { !it.dMah.isNaN() }
+            SRC_CURRENT -> segs.filter { !it.ma.isNaN() }
+            else -> between(segs) { it.lost > 0 }
+        }
+        val whole = add(segs, src, charging)
+        val part = add(kept, src, charging)
+        val onTicks = kept.count { it.onFrac >= 0.5 }; val offTicks = kept.count { it.onFrac < 0.5 }
+        return whole.copy(basis = part.copy(onTicks = onTicks, offTicks = offTicks))
+    }
+
+    /** The segments after the first one that carried information up to the last one that did (empty when fewer than two did). */
+    private fun between(segs: List<Seg>, info: (Seg) -> Boolean): List<Seg> {
+        val f = segs.indexOfFirst(info); val l = segs.indexOfLast(info)
+        return if (f < 0 || l <= f) emptyList() else segs.subList(f + 1, l + 1)
+    }
+
+    private fun add(list: List<Seg>, src: Int, charging: Boolean): Rates {
         var onMs = 0.0; var offMs = 0.0; var onPct = 0.0; var offPct = 0.0; var onMah = 0.0; var offMah = 0.0
-        for (s in segs) {
+        for (s in list) {
             val f = s.onFrac
             onMs += s.ms * f; offMs += s.ms * (1 - f)
             onPct += s.lost * f; offPct += s.lost * (1 - f)
@@ -133,6 +182,21 @@ object RateCalc {
             onMah += e * f; offMah += e * (1 - f)
         }
         return Rates(onMs.roundToInt().toLong(), offMs.roundToInt().toLong(), onPct, offPct, onMah, offMah, src)
+    }
+
+    /** The mean discharge current (mA, positive) the saved points give between [t0] and [t1], or NaN when they cover less than 60% of it. */
+    private fun fineMean(fine: List<Pair<Long, Float>>, t0: Long, t1: Long): Double {
+        var lo = 0; var hi = fine.size
+        while (lo < hi) { val m = (lo + hi) ushr 1; if (fine[m].first <= t0) lo = m + 1 else hi = m }
+        var prev = t0; var sum = 0.0; var cover = 0.0
+        var i = lo
+        while (i < fine.size && fine[i].first <= t1) {
+            val (t, v) = fine[i]
+            val w = min(t - prev, 15_000L).toDouble()
+            if (v < 0f && -v <= MAX_PLAUSIBLE_MA) { sum += -v * w; cover += w }
+            prev = t; i++
+        }
+        return if (cover >= 0.6 * (t1 - t0) && cover > 0) sum / cover else Double.NaN
     }
 
     /**

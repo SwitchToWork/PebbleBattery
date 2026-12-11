@@ -232,7 +232,7 @@ fun SessionPage(onBack: () -> Unit) {
         val readings = rememberReadings(from)
         val cap = Hub.capUsed
         val r = if (running && !charge) Hub.rates1 else null
-        val rates = r ?: remember(readings, from, to, charge) { RateCalc.window(readings, from, to, charging = charge) }
+        val rates = r ?: remember(readings, from, to, charge) { RateCalc.window(readings, from, to, charging = charge, fine = if (charge) null else Hub.curSeries) }
         val sp = remember(readings, from, to) { UsageMath.split(readings, from, to) }
         val v = Insight.session(rates, sp, cap)
         Fine("Since the " + (if (charge) "phone was plugged in" else "phone was unplugged") + " at " + dateTimeText(from) + (if (running) " (still going)." else ", until " + dateTimeText(to) + "."))

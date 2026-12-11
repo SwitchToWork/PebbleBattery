@@ -248,11 +248,19 @@ object DrainEst {
         }
         var onH = 0.0; var offH = 0.0; var onDrop = 0.0; var offDrop = 0.0
         val day = samples.filter { now - it.t <= DAY }
+        class Step(val h: Double, val drop: Double, val on: Boolean)
+        val steps = ArrayList<Step>()
         for (i in 1 until day.size) {
             val a = day[i - 1]; val b = day[i]
             if (a.plug != PLUG_NONE || b.plug != PLUG_NONE || b.t <= a.t) continue
-            val h = (b.t - a.t) / HOUR.toDouble(); val drop = max(0, a.level - b.level).toDouble()
-            if (a.screen) { onH += min(h, 0.5); onDrop += drop } else { offH += h; offDrop += drop }
+            steps.add(Step((b.t - a.t) / HOUR.toDouble(), max(0, a.level - b.level).toDouble(), a.screen))
+        }
+        // The level only moves in whole points but time keeps running, so points over time up to "now" would slide down between two steps. Count from after the first
+        // step to the last one, so both sides cover the same stretch (see Rates).
+        val first = steps.indexOfFirst { it.drop > 0 }; val last = steps.indexOfLast { it.drop > 0 }
+        if (first >= 0 && last > first) for (k in first + 1..last) {
+            val st = steps[k]
+            if (st.on) { onH += min(st.h, 0.5); onDrop += st.drop } else { offH += st.h; offDrop += st.drop }
         }
         val on = if (onH > 0.1) onDrop / onH else Double.NaN; val off = if (offH > 0.1) offDrop / offH else Double.NaN
         val f = if (onH + offH > 0) onH / (onH + offH) else 0.0

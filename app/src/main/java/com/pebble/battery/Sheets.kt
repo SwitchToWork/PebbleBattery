@@ -128,6 +128,7 @@ fun DesignSheet(onDismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(3000, 4000, 4500, 5000, 6000).forEach { n -> SmallButton(thousands(n), Modifier.weight(1f), primary = text == n.toString()) { text = n.toString() } }
         }
+        SystemInfo.declaredMah(ctx)?.let { d -> PanelHint("Your phone says its battery is " + thousands(d) + " mAh."); SmallButton("Use " + thousands(d) + " mAh", Modifier.fillMaxWidth(), primary = text == d.toString()) { text = d.toString() } }
         PanelHint("Look for \"battery capacity\" in your phone's specs, for example 5 000 mAh. If a phone has two cells, enter the total and turn on Two-cell phone on the Health tab.")
         Spacer(Modifier.height(16.dp))
         val n = text.toIntOrNull() ?: 0

@@ -151,8 +151,9 @@ fun main() {
         check("a long discharge is used for both", d2.onSrc == 1 && d2.offSrc == 1 && RateCalc.basis(d2) == "this discharge")
         within("refine: Active", d2.onPctPerH, trueOn, 0.06)
         check("refine: Active mA is the same rate as a current", abs(d2.onMa - d2.onPctPerH / 100 * cap) <= 2, "${d2.onMa} vs ${d2.onPctPerH / 100 * cap}")
-        val on = w2.onMs / H; val off = w2.offMs / H
-        val avg = (w2.pct(true, cap) + w2.pct(false, cap)) / (on + off)
+        val bs = w2.basis!!                                   // rates are measured over the basis (see Rates), the totals over the whole window
+        val on = bs.onMs / H; val off = bs.offMs / H
+        val avg = (bs.pct(true, cap) + bs.pct(false, cap)) / (on + off)
         near2("refine: average is both together", d2.pctPerH, avg)
         check("refine: time left is level over the average", d2.minLeft == (66 / avg * 60).roundToInt(), "${d2.minLeft}")
         val mixed = RateCalc.refine(null, Rates(onMs = 5 * 60_000L, onMah = 60.0, src = SRC_COUNTER), w2, 66, cap)!!

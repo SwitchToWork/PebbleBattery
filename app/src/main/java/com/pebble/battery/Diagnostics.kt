@@ -57,7 +57,8 @@ private fun windowSection(title: String, r: Rates?, cap: Int): DiagSection {
     rows.add("Time on battery" to fmtDurS(r.spanMs))
     rows.add("Screen on" to fmtDurS(r.onMs) + " · " + mahText(r.onMah) + " · " + f2(r.onPct) + " level points")
     rows.add("Screen off" to fmtDurS(r.offMs) + " · " + mahText(r.offMah) + " · " + f2(r.offPct) + " level points")
-    rows.add("Charge figure from" to when (r.src) { SRC_COUNTER -> "the charge counter"; SRC_CURRENT -> "current readings added up"; else -> "nothing (level steps only)" })
+    rows.add("Charge figure from" to when (r.src) { SRC_COUNTER -> "the charge counter"; SRC_CURRENT -> "current readings added up (the short saved points while the screen is on)"; else -> "nothing (level steps only)" })
+    r.basis?.let { b -> rows.add("Rates measured over" to fmtDurS(b.spanMs) + " of it, from one update to the last one (screen on " + fmtDurS(b.onMs) + " · off " + fmtDurS(b.offMs) + ")") }
     rows.add("Battery size used" to if (cap > 0) thousands(cap) + " mAh" else "unknown")
     fun rate(on: Boolean): String {
         val v = r.rate(on, cap) ?: return "too little data yet"
@@ -112,6 +113,7 @@ private fun buildSections(probe: List<Pair<String, String>>): List<DiagSection> 
     }
     out.add(DiagSection("Battery size", listOf(
         "Typed in Settings" to if (st.designMah > 0) thousands(st.designMah) + " mAh" else "not set",
+        "Declared by the phone" to (SystemInfo.declaredMah(Hub.ctx)?.let { thousands(it) + " mAh" } ?: "not available"),
         "Estimated from your charges" to if (Hub.health.capMah > 0) thousands(Hub.health.capMah) + " mAh (${Hub.health.confidence.label})" else "not yet",
         "Used for percentages" to if (Hub.capUsed > 0) thousands(Hub.capUsed) + " mAh" else "unknown",
     )))
@@ -124,6 +126,7 @@ private fun buildSections(probe: List<Pair<String, String>>): List<DiagSection> 
         "Average" to (d?.let { f1(it.pctPerH) + "%/h" } ?: "no data"),
         "Time left" to (d?.minLeft?.let { fmtMin(it) } ?: "no estimate"),
         "Active and idle from" to (d?.let { RateCalc.basis(it).ifEmpty { "nothing yet" } } ?: "-"),
+        "How this phone's charge counter behaves" to GaugeProbe.probe(Hub.samples, System.currentTimeMillis()).text,
     )))
     val up = ((System.currentTimeMillis() - WorkStats.since) / 60_000L).coerceAtLeast(1)
     fun pair(done: Long, skipped: Long) = "$done sent, $skipped left out as unchanged"

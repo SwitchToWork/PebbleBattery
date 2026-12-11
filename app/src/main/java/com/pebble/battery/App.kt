@@ -106,6 +106,7 @@ object Hub {
     private var curve: Curve? = null
     private var initialised = false
     private var lastDerived = 0L
+    private var lastMoveStore = 0L
     private var lastWidgets = 0L
     private var lastCompact = 0L
     private var lastCurve = 0L
@@ -132,12 +133,25 @@ object Hub {
         if (settings.setupDone) safe { SampleWorker.schedule(app) }
     }
 
+    /**
+     * Once, on the first start of a version that knows how: if no battery size was typed in, take the one the phone declares to Android. Percent figures divide by the
+     * battery's size, and without one they fall back to a size worked out from the charge counter at the current level, which can be far off. It never overwrites a
+     * typed size and never runs twice, so clearing the size by hand is respected.
+     */
+    private fun probeDesign() {
+        val probe = appRef.getSharedPreferences("pb_probe", Context.MODE_PRIVATE)
+        if (settings.designMah > 0 || probe.getBoolean("design", false)) return
+        probe.edit().putBoolean("design", true).apply()
+        SystemInfo.declaredMah(appRef)?.let { setDesign(it) }
+    }
+
     private fun load() {
         val a = appRef
         val s = Store.loadSamples(a); val ses = Store.loadSessions(a)
         val st = Store.state(a)
         synchronized(lock) { all = s; sess = ses }
         cal.restore(st.getString("cal", "") ?: "")
+        probeDesign()
         tracker = SessionTracker.restore(st.getString("tracker", null))
         alarmEngine = AlarmEngine.restore(st.getString("alarm", null))
         bestW = ses.filter { it.isCharge }.maxOfOrNull { it.avgW } ?: 0.0
@@ -169,10 +183,15 @@ object Hub {
         val interval = st.intervalSec.coerceIn(10, 3600) * 1000L
         val changed = prev == null || s.level != prev.level || s.plug != prev.plug || s.screen != prev.screen || s.status != prev.status
         val due = prev == null || s.t - prev.t >= interval * 0.8
+        // A charge counter that updates in steps (or only every half minute) holds its value in between, and a rate worked out to "now" would slide down until the next update
+        // (see Rates). So the moment the counter moves, that reading is kept too, which tells when it moved; not twice within 10 s, a smooth counter moves every second.
+        val moved = s.screen && prev != null && prev.uah > 0 && s.uah > 0 && Math.abs(s.uah - prev.uah) >= 1000L && s.t - lastMoveStore >= 10_000L
+        val routine = due || changed || event
         var stored = false
         if (prev == null || s.t > prev.t) {
-            if (due || changed || event) {
+            if (routine || moved) {
                 stored = true
+                if (moved) lastMoveStore = s.t
                 WorkStats.stored.incrementAndGet()
                 synchronized(lock) { all.add(s) }
                 Store.appendSample(a, s)
@@ -181,13 +200,13 @@ object Hub {
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val off = drain?.offPctPerH?.takeIf { !s.screen && it > 0 }
                 for (e in alarmEngine.check(s, st.alarms, off, hour)) fire(e, st)
-                saveState()
+                if (routine) saveState()
             }
         }
         open = tracker.running(s.t)
         // While the screen is on everything is worked out every second, and the notification is built from those fresh numbers (it used to be built first,
         // so it showed the previous round: its figures could differ from the app's). With the screen off nobody is looking, so it stays at the sampling interval.
-        if (stored || s.t - lastDerived >= (if (s.screen) 900 else 30_000)) recompute(s, heavy = stored || s.t - lastHeavy >= 30_000)
+        if (stored || s.t - lastDerived >= (if (s.screen) 900 else 30_000)) recompute(s, heavy = (stored && routine) || s.t - lastHeavy >= 30_000)
         onLive?.invoke(s)
         safe { Overlay.sync(a) }
         // Widgets: every 10 s while the screen is on; with it off nobody sees them, so only when something real changed or every 5 minutes (they are redrawn the moment the screen turns on)
@@ -297,8 +316,9 @@ object Hub {
         if (c != null) {
             val cap = capacity(c)
             capUsed = cap
-            val w24 = RateCalc.window(w, now - DAY, now)
-            val w1 = ls?.takeIf { !it.isCharge }?.let { RateCalc.window(w, it.start, now) }
+            val fine = curSeries
+            val w24 = RateCalc.window(w, now - DAY, now, fine = fine)
+            val w1 = ls?.takeIf { !it.isCharge }?.let { RateCalc.window(w, it.start, now, fine = fine) }
             rates24 = w24; rates1 = w1
             ttf = if (c.charging) Ttfmath.timeToFull(c.level, cap, c.mA, curve, screenLoadMa) else null
             drain = if (!c.plugged) RateCalc.refine(DrainEst.estimate(w, now, c.level), w1, w24, c.level, cap) else null
