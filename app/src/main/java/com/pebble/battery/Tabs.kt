@@ -72,6 +72,7 @@ fun HomeTab() {
         val now = Hub.cur?.t ?: System.currentTimeMillis()
         val cov = remember(Hub.samples, now / 60_000L) { Coverage.of(Hub.samples, now - DAY, now) }
         if (st.setupDone && cov.gapMs >= 30 * 60_000L) NoticeCard("The app was stopped for a while", KeepAlive.summary(cov), "Fix this") { Ui.sheet = Sheet.Background }
+        if (Hub.twoCellSuspect) NoticeCard("Is this a two-cell phone?", "The battery's counter reports about half of the ${thousands(st.designMah)} mAh your phone declares. Phones with two cells often report only one, which makes mAh, mA, watts and health all read about half. If that fits your phone, switch this on and new readings are doubled (history saved before stays as it was). It can be switched off again under Health.", "Double the readings") { Hub.update { it.copy(calib = it.calib.copy(twoCell = true)) } }
         if (st.designMah == 0) NoticeCard("Tell it your battery's size", "The size in mAh is printed in your phone's specs. With it, health and time estimates are in real numbers.", "Enter it") { Ui.sheet = Sheet.Design }
         Hero(c)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -314,6 +315,7 @@ fun HealthTab() {
                 }
             }
         }
+        if (Hub.twoCellSuspect) NoticeCard("Is this a two-cell phone?", "The battery's counter reports about half of the ${thousands(st.designMah)} mAh your phone declares. Phones with two cells often report only one, which makes mAh, mA, watts and health all read about half. If that fits your phone, switch this on and new readings are doubled (history saved before stays as it was). It can be switched off again under Health.", "Double the readings") { Hub.update { it.copy(calib = it.calib.copy(twoCell = true)) } }
         if (st.designMah == 0) NoticeCard("Enter your battery's design size", "Health is the estimated capacity divided by the size the battery was made with. You can find it in your phone's specs.", "Enter it") { Ui.sheet = Sheet.Design }
         val lost = if (h.capMah > 0 && st.designMah > h.capMah) st.designMah - h.capMah else 0
         val wear = HealthEst.wearPerCycle(st.designMah, h.capMah, Hub.cycles)

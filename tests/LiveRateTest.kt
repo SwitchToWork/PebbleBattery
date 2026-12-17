@@ -73,7 +73,7 @@ private class LiveRun(val phone: LivePhone, val shown: List<LiveShown>, val stor
 private fun runLikeHub(gauge: LiveGauge, plan: List<Pair<Boolean, Int>>, seed: Int = 1, storeOnMove: Boolean = true, useFine: Boolean = true, bursty: Boolean = false): LiveRun {
     val ph = LivePhone(gauge, seed, bursty)
     val curLog = CurrentLog()
-    var lastMoveStore = 0L
+    val tracker = MoveTracker()
     val stored = ArrayList<Sample>()
     val shown = ArrayList<LiveShown>()
     val total = plan.sumOf { it.second } * 60
@@ -88,9 +88,10 @@ private fun runLikeHub(gauge: LiveGauge, plan: List<Pair<Boolean, Int>>, seed: I
             curLog.add(s.t, s.mA.toFloat())
             val prev = stored.lastOrNull()
             val changed = prev == null || s.level != prev.level || s.screen != prev.screen
-            // the rule the Hub uses: a reading is also stored when the charge counter moved by 1 mAh (screen on), but not twice within 10 s
-            val moved = storeOnMove && s.screen && prev != null && prev.uah > 0 && s.uah > 0 && abs(s.uah - prev.uah) >= 1000 && s.t - lastMoveStore >= 10_000L
-            if (prev == null || s.t - prev.t >= 48_000L || changed || moved) { stored.add(s); if (moved) lastMoveStore = s.t }
+            // the rule the Hub uses: a reading is also stored when the charge counter moved by 1 mAh (screen on), but not twice within 10 s; the reading kept is the one at which it moved
+            val mv = if (storeOnMove) tracker.onRead(s, prev) else null
+            if (mv != null) stored.add(mv)
+            if ((prev == null || s.t - prev.t >= 48_000L || changed) && stored.lastOrNull() !== s) stored.add(s)
             val fine = curLog.snapshot()
             val w = if (stored.last().t < s.t) stored + s else stored
             val now = s.t

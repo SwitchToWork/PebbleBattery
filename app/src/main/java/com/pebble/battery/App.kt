@@ -74,6 +74,8 @@ object Hub {
         private set
     /** The battery size in mAh the percentages are worked out against (estimated, or the one typed in; 0 when neither is known). */
     var capUsed: Int by mutableStateOf(0)
+    /** The charge counter reports about half of the declared size, steadily: a two-cell phone (see [CellCheck]). Only a suggestion; the switch is the reader's. */
+    var twoCellSuspect: Boolean by mutableStateOf(false)
         private set
     var screenLoadMa: Int by mutableStateOf(350)
         private set
@@ -106,7 +108,7 @@ object Hub {
     private var curve: Curve? = null
     private var initialised = false
     private var lastDerived = 0L
-    private var lastMoveStore = 0L
+    private val moveTracker = MoveTracker()
     private var lastWidgets = 0L
     private var lastCompact = 0L
     private var lastCurve = 0L
@@ -177,6 +179,20 @@ object Hub {
     /** Takes a reading right now. The service does this every second while the screen is on; the activity does it when no service is running, so the screens are live either way. */
     fun pulse() { try { Sampler.read(appRef, cal, settings.calib, settings.designMah)?.let { onSample(it) } } catch (e: Exception) { } }
 
+    /** Keeps one reading: the list, the file, the sessions and the alarms. */
+    private fun store(s: Sample, st: Settings, routine: Boolean) {
+        val a = appRef
+        WorkStats.stored.incrementAndGet()
+        synchronized(lock) { all.add(s) }
+        Store.appendSample(a, s)
+        tracker.bestW = bestW
+        tracker.feed(s)?.let { onClosed(it) }
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val off = drain?.offPctPerH?.takeIf { !s.screen && it > 0 }
+        for (e in alarmEngine.check(s, st.alarms, off, hour)) fire(e, st)
+        if (routine) saveState()
+    }
+
     private fun handle(s: Sample, event: Boolean) {
         val a = appRef; val st = settings
         val prev = synchronized(lock) { all.lastOrNull() }
@@ -184,24 +200,15 @@ object Hub {
         val changed = prev == null || s.level != prev.level || s.plug != prev.plug || s.screen != prev.screen || s.status != prev.status
         val due = prev == null || s.t - prev.t >= interval * 0.8
         // A charge counter that updates in steps (or only every half minute) holds its value in between, and a rate worked out to "now" would slide down until the next update
-        // (see Rates). So the moment the counter moves, that reading is kept too, which tells when it moved; not twice within 10 s, a smooth counter moves every second.
-        val moved = s.screen && prev != null && prev.uah > 0 && s.uah > 0 && Math.abs(s.uah - prev.uah) >= 1000L && s.t - lastMoveStore >= 10_000L
+        // (see Rates). So the reading at which the counter moved is kept too, which tells when it moved (MoveTracker: not twice within 10 s, and the one at the move, not the one
+        // that arrives when the 10 s are up). It is stored before the current reading, so the list stays in time order.
+        val moved = moveTracker.onRead(s, prev)
         val routine = due || changed || event
         var stored = false
         if (prev == null || s.t > prev.t) {
-            if (routine || moved) {
-                stored = true
-                if (moved) lastMoveStore = s.t
-                WorkStats.stored.incrementAndGet()
-                synchronized(lock) { all.add(s) }
-                Store.appendSample(a, s)
-                tracker.bestW = bestW
-                tracker.feed(s)?.let { onClosed(it) }
-                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-                val off = drain?.offPctPerH?.takeIf { !s.screen && it > 0 }
-                for (e in alarmEngine.check(s, st.alarms, off, hour)) fire(e, st)
-                if (routine) saveState()
-            }
+            if (moved != null && moved !== s && (prev == null || moved.t > prev.t)) store(moved, st, false)
+            if (routine || moved === s) { store(s, st, routine); stored = true }
+            else if (moved != null && moved !== s) stored = true
         }
         open = tracker.running(s.t)
         // While the screen is on everything is worked out every second, and the notification is built from those fresh numbers (it used to be built first,
@@ -302,6 +309,7 @@ object Hub {
             if (week.size != samples.size || week.lastOrNull() !== samples.lastOrNull()) samples = week
             if (ses.size != sessions.size || ses.lastOrNull() != sessions.lastOrNull()) sessions = ses
             health = HealthEst.estimate(ses, st.designMah, now)
+            twoCellSuspect = !st.calib.twoCell && CellCheck.suspectsTwoCell(week, st.designMah)
             cyclesReported = Sampler.cycleCount >= 0
             cycles = if (cyclesReported) Sampler.cycleCount else HealthEst.cycles(ses, if (st.designMah > 0) st.designMah else health.capMah).roundToInt()
             screenLoadMa = UsageMath.screenLoadMa(week)

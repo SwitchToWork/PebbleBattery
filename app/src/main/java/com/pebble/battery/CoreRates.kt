@@ -94,7 +94,15 @@ data class Rates(
 }
 
 object RateCalc {
-    private class Seg(val onFrac: Double, val ms: Long, val lost: Double, val dMah: Double, val ma: Double, val awake: Double)
+    /**
+     * One interval between two stored readings. [dMah] is the charge the counter gives for it (NaN when it has none) and is filled in by [spread]; [raw] is what the two counter values
+     * differ by (NaN without a counter, 0 when they are the same), [changed] says the counter moved between the two readings, [idx] is where the interval ends in the list of readings
+     * (two intervals are neighbours when their numbers differ by one).
+     */
+    private class Seg(
+        val onFrac: Double, val ms: Long, val lost: Double, var dMah: Double, val ma: Double, val awake: Double,
+        val idx: Int = -1, val raw: Double = Double.NaN, val changed: Boolean = false,
+    )
 
     /**
      * Walks the readings between [from] and [to] and adds up unplugged time only (plugged time with [charging] true, and then points and mAh are what went in, not what came out). An interval belongs to the screen state of its first reading
@@ -126,13 +134,13 @@ object RateCalc {
             if (span <= 0) continue
             val onPart = ScreenGap.onShare(a.screen, span)
             val lost = (if (charging) max(0, b.level - a.level) else max(0, a.level - b.level)).toDouble()      // points added while charging, used otherwise
-            var dMah = Double.NaN
+            var dMah = Double.NaN; var raw = Double.NaN; var changed = false
             if (a.uah > 0 && b.uah > 0) {
                 val d = (if (charging) b.uah - a.uah else a.uah - b.uah) / 1000.0
                 if (span < 30_000L || Math.abs(d) / (span / HOUR.toDouble()) <= MAX_PLAUSIBLE_MA) {      // (a very short interval can hold one whole step of a coarse counter)
                     withCounter++
-                    if (d != 0.0) moved++
-                    dMah = max(0.0, d); counterTotal += dMah
+                    if (d != 0.0) { moved++; changed = true }
+                    dMah = max(0.0, d); raw = dMah; counterTotal += dMah
                 }
             }
             val ends = listOf(a.mA, b.mA).filter { if (charging) it > 0 else it < 0 }.map { Math.abs(it.toDouble()) }.filter { it <= MAX_PLAUSIBLE_MA }
@@ -140,8 +148,9 @@ object RateCalc {
             val ma = if (!finer.isNaN()) finer else if (ends.isEmpty()) Double.NaN else ends.average()
             if (!ma.isNaN()) anyCurrent = true
             val awake = if (dReal in 1..(dt * 2 + 5 * MIN) && dUp >= 0) (dUp.toDouble() / dReal).coerceIn(0.0, 1.0) else 1.0
-            segs.add(Seg(onPart.toDouble() / span, span, lost, dMah, ma, awake))
+            segs.add(Seg(onPart.toDouble() / span, span, lost, dMah, ma, awake, i, raw, changed))
         }
+        spread(segs, charging)
         // pick the charge source for the whole window
         val counterFine = withCounter >= 3 && counterTotal > 0 && moved.toDouble() / withCounter >= 0.4
         val src = when {
@@ -152,7 +161,7 @@ object RateCalc {
         }
         // the part the rates are measured over
         val kept: List<Seg> = when (src) {
-            SRC_COUNTER -> between(segs) { !it.dMah.isNaN() && it.dMah > 0 }.filter { !it.dMah.isNaN() }
+            SRC_COUNTER -> between(segs) { it.changed && it.raw > 0 }.filter { !it.dMah.isNaN() }
             SRC_CURRENT -> segs.filter { !it.ma.isNaN() }
             else -> between(segs) { it.lost > 0 }
         }
@@ -160,6 +169,45 @@ object RateCalc {
         val part = add(kept, src, charging)
         val onTicks = kept.count { it.onFrac >= 0.5 }; val offTicks = kept.count { it.onFrac < 0.5 }
         return whole.copy(basis = part.copy(onTicks = onTicks, offTicks = offTicks))
+    }
+
+    /**
+     * A charge counter that is held for a while (updates every 15, 30 or 60 s, or in steps) is behind the clock: a reading taken the moment the screen goes off still shows the
+     * value from some seconds ago, so the charge the screen drew in those seconds only appears at the next update, after the screen is off. Booked to the interval the counter
+     * moved in, a short screen-on burst loses that tail to the screen-off time (with a 30 s counter and bursts of a minute, Active came out a fifth too low and Idle three quarters too high).
+     *
+     * The step the counter makes is the charge of every interval since its previous step, not of the one it happened to show up in. So each step is spread over those intervals in
+     * proportion to what the current readings say each of them drew (their time when there are no current readings), screen-off intervals counted the way [add] counts them. A counter that
+     * moves in every interval is left as it is: each step then covers exactly one interval. Intervals after the last step keep 0: nothing has been measured there yet.
+     */
+    private fun spread(segs: List<Seg>, charging: Boolean) {
+        var k = 0
+        while (k < segs.size) {
+            if (segs[k].raw.isNaN()) { k++; continue }
+            var e = k
+            while (e + 1 < segs.size && !segs[e + 1].raw.isNaN() && segs[e + 1].idx == segs[e].idx + 1) e++
+            var start = k
+            for (p in k..e) {
+                if (!segs[p].changed) continue
+                if (p > start) {
+                    val q = segs[p].raw
+                    val noCurrent = (start..p).any { segs[it].ma.isNaN() }
+                    var sum = 0.0
+                    for (j in start..p) sum += weight(segs[j], noCurrent, charging)
+                    if (sum <= 0.0) { sum = 0.0; for (j in start..p) sum += segs[j].ms.toDouble(); for (j in start..p) segs[j].dMah = q * segs[j].ms / sum }
+                    else for (j in start..p) segs[j].dMah = q * weight(segs[j], noCurrent, charging) / sum
+                }
+                start = p + 1
+            }
+            k = e + 1
+        }
+    }
+
+    /** What an interval drew, in mA times ms: the same figure [add] adds up for a window of current readings, or just its length when there are none. */
+    private fun weight(s: Seg, noCurrent: Boolean, charging: Boolean): Double {
+        if (noCurrent) return s.ms.toDouble()
+        val ma = if (s.onFrac > 0.0 || charging) s.ma else s.ma * s.awake + (1 - s.awake) * min(SLEEP_MA, s.ma)
+        return ma * s.ms
     }
 
     /** The segments after the first one that carried information up to the last one that did (empty when fewer than two did). */
